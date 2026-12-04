@@ -17,16 +17,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,151 +33,190 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * The watch's look, carried to the phone so the two read as one product. The
- * values come from assets/logo/README.md in the watch project: its ink ground,
- * its greys, its typeface, and the accent colour the wearer picked.
+ * Zune x Windows Phone 8 / Windows 10 Mobile Metro design tokens shared with
+ * the watch firmware and embedded web setup page: pure black / pure white
+ * grounds, Selawik light-to-bold typography, strict 0 dp corners, and eight
+ * classic single-accent Metro swatches.
  */
 object Brand {
-    val Ink = Color(0xFF0F1115)
-    val Surface = Color(0xFF212121)
-    val Raised = Color(0xFF313131)
-    val Line = Color(0xFF424242)
-    val Text = Color(0xFFF1F3F4)
-    val TextDim = Color(0xFFAEB3BB)
-    val TextFaint = Color(0xFF62676F)
-    val Good = Color(0xFF4ADE80)
-    val Warn = Color(0xFFFFC53D)
-    val Bad = Color(0xFFFF5D5D)
+    val Ink = Color(0xFF000000)
+    val Surface = Color(0xFF141414)
+    val Raised = Color(0xFF222222)
+    val Line = Color(0xFF333333)
+    val Text = Color(0xFFFFFFFF)
+    val TextDim = Color(0xFF9A9A9A)
+    val TextFaint = Color(0xFF555555)
 
-    /** Each accent as the watch shows it on black, and a deeper tone that holds up on a light ground. */
+    val Paper = Color(0xFFFFFFFF)
+    val LightSurface = Color(0xFFF2F2F2)
+    val LightRaised = Color(0xFFE2E2E2)
+    val LightLine = Color(0xFFCCCCCC)
+    val LightText = Color(0xFF000000)
+    val LightDim = Color(0xFF555555)
+
+    val Good = Color(0xFF00A300)
+    val Warn = Color(0xFFF0A30A)
+    val Bad = Color(0xFFE51400)
+
+    /** Eight classic Metro accent colours paired with their high-contrast ink colour. */
     val Accents = listOf(
-        Color(0xFFA8C7FA) to Color(0xFF2F6FE6), // sky
-        Color(0xFFA8DAB5) to Color(0xFF1B7F45), // mint
-        Color(0xFFFFB1C8) to Color(0xFFC2306A), // rose
-        Color(0xFFD0BCFF) to Color(0xFF7E5BE8), // violet
-        Color(0xFFFFB68C) to Color(0xFFB8500F), // peach
-        Color(0xFFFDD663) to Color(0xFF7A5E00), // sun
+        Color(0xFFE6007E) to Color.White, // Magenta (Zune)
+        Color(0xFFFA6800) to Color.White, // Orange
+        Color(0xFF1BA1E2) to Color.White, // Cyan
+        Color(0xFFA4C400) to Color.Black, // Lime
+        Color(0xFF0050EF) to Color.White, // Cobalt
+        Color(0xFFE51400) to Color.White, // Crimson
+        Color(0xFF00ABA9) to Color.White, // Teal
+        Color(0xFFF0A30A) to Color.Black, // Amber
     )
 }
 
-@OptIn(ExperimentalTextApi::class)
-private fun montserrat(weight: Int) = Font(
-    R.font.montserrat,
-    FontWeight(weight),
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
+val Selawik = FontFamily(
+    Font(R.font.selawik_light, FontWeight.Light),
+    Font(R.font.selawik_semilight, FontWeight.ExtraLight),
+    Font(R.font.selawik_regular, FontWeight.Normal),
+    Font(R.font.selawik_semibold, FontWeight.SemiBold),
+    Font(R.font.selawik_bold, FontWeight.Bold),
 )
 
-private val Montserrat = FontFamily(montserrat(400), montserrat(500), montserrat(600))
-
-/** Material's type scale in the watch's typeface: regular for text, 600 for titles, as on the watch. */
+/** Zune / Windows Phone typographic scale: monumental light headers, tracked uppercase kickers, crisp regular body. */
 private val OrbitType = Typography().run {
-    val title = FontWeight(600)
     copy(
-        displaySmall = displaySmall.copy(fontFamily = Montserrat, fontWeight = title, letterSpacing = (-0.5).sp),
-        headlineLarge = headlineLarge.copy(fontFamily = Montserrat, fontWeight = title, letterSpacing = (-0.5).sp),
-        headlineMedium = headlineMedium.copy(fontFamily = Montserrat, fontWeight = title, letterSpacing = (-0.25).sp),
-        headlineSmall = headlineSmall.copy(fontFamily = Montserrat, fontWeight = title),
-        titleLarge = titleLarge.copy(fontFamily = Montserrat, fontWeight = title),
-        titleMedium = titleMedium.copy(fontFamily = Montserrat, fontWeight = title),
-        titleSmall = titleSmall.copy(fontFamily = Montserrat, fontWeight = title),
-        bodyLarge = bodyLarge.copy(fontFamily = Montserrat, letterSpacing = 0.sp),
-        bodyMedium = bodyMedium.copy(fontFamily = Montserrat, letterSpacing = 0.sp),
-        bodySmall = bodySmall.copy(fontFamily = Montserrat),
-        labelLarge = labelLarge.copy(fontFamily = Montserrat, fontWeight = title),
-        labelMedium = labelMedium.copy(fontFamily = Montserrat, fontWeight = FontWeight(500)),
-        labelSmall = labelSmall.copy(fontFamily = Montserrat, fontWeight = FontWeight(500)),
+        displayLarge = displayLarge.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp),
+        displayMedium = displayMedium.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, letterSpacing = (-1.0).sp),
+        displaySmall = displaySmall.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, letterSpacing = (-0.5).sp),
+        headlineLarge = headlineLarge.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, fontSize = 36.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp),
+        headlineMedium = headlineMedium.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, fontSize = 28.sp, lineHeight = 32.sp),
+        headlineSmall = headlineSmall.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, fontSize = 24.sp, lineHeight = 28.sp),
+        titleLarge = titleLarge.copy(fontFamily = Selawik, fontWeight = FontWeight.Light, fontSize = 22.sp),
+        titleMedium = titleMedium.copy(fontFamily = Selawik, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+        titleSmall = titleSmall.copy(fontFamily = Selawik, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+        bodyLarge = bodyLarge.copy(fontFamily = Selawik, fontWeight = FontWeight.Normal, fontSize = 16.sp, letterSpacing = 0.sp),
+        bodyMedium = bodyMedium.copy(fontFamily = Selawik, fontWeight = FontWeight.Normal, fontSize = 14.sp, letterSpacing = 0.sp),
+        bodySmall = bodySmall.copy(fontFamily = Selawik, fontWeight = FontWeight.Normal, fontSize = 12.sp),
+        labelLarge = labelLarge.copy(fontFamily = Selawik, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+        labelMedium = labelMedium.copy(fontFamily = Selawik, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 1.4.sp),
+        labelSmall = labelSmall.copy(fontFamily = Selawik, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 1.4.sp),
     )
 }
 
-/** The watch's cards have a 30 px corner on its 466 px screen, which is about 28 dp here. */
+/** Strict Metro geometry: 0 dp corners everywhere. */
 private val OrbitShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(0.dp),
+    small = RoundedCornerShape(0.dp),
+    medium = RoundedCornerShape(0.dp),
+    large = RoundedCornerShape(0.dp),
+    extraLarge = RoundedCornerShape(0.dp),
 )
 
-/** [accent] is the index of the colour chosen on the watch. */
+/**
+ * [accent] is the index of the Metro colour chosen on the watch.
+ * [themeMode]: 0 = follow system, 1 = dark, 2 = light.
+ */
 @Composable
-fun OrbitTheme(accent: Int, content: @Composable () -> Unit) {
-    val (pastel, deep) = Brand.Accents[accent.coerceIn(0, Brand.Accents.lastIndex)]
-    val colors = if (isSystemInDarkTheme()) {
-        darkColorScheme(
-            primary = pastel, onPrimary = Brand.Ink,
-            primaryContainer = pastel.copy(alpha = 0.24f).compositeOver(Brand.Surface), onPrimaryContainer = pastel,
-            secondary = pastel, onSecondary = Brand.Ink,
-            secondaryContainer = pastel.copy(alpha = 0.20f).compositeOver(Brand.Surface), onSecondaryContainer = pastel,
-            tertiary = pastel, onTertiary = Brand.Ink,
-            background = Brand.Ink, onBackground = Brand.Text,
-            surface = Brand.Ink, onSurface = Brand.Text,
-            surfaceVariant = Brand.Raised, onSurfaceVariant = Brand.TextDim,
-            surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF191A1D),
-            surfaceContainer = Brand.Surface, surfaceContainerHigh = Brand.Raised, surfaceContainerHighest = Brand.Raised,
-            outline = Color(0xFF7D828A), outlineVariant = Brand.Line,
-            error = Brand.Bad, onError = Brand.Ink,
-        )
-    } else {
-        val paper = Color(0xFFF2F3F6)
-        lightColorScheme(
-            primary = deep, onPrimary = Color.White,
-            primaryContainer = pastel.copy(alpha = 0.55f).compositeOver(Color.White), onPrimaryContainer = Color(0xFF14161A),
-            secondary = deep, onSecondary = Color.White,
-            secondaryContainer = pastel.copy(alpha = 0.45f).compositeOver(Color.White), onSecondaryContainer = Color(0xFF14161A),
-            tertiary = deep, onTertiary = Color.White,
-            background = paper, onBackground = Color(0xFF14161A),
-            surface = paper, onSurface = Color(0xFF14161A),
-            surfaceVariant = Color(0xFFE4E7EC), onSurfaceVariant = Color(0xFF4B5058),
-            surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F8FA),
-            surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFE9EBF0), surfaceContainerHighest = Color(0xFFE2E5EA),
-            outline = Color(0xFF7A7F88), outlineVariant = Color(0xFFD9DCE3),
-            error = Color(0xFFC62828), onError = Color.White,
-        )
+fun OrbitTheme(accent: Int, themeMode: Int = 0, content: @Composable () -> Unit) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        1 -> true
+        2 -> false
+        else -> systemDark
+    }
+    val idx = accent.coerceIn(0, Brand.Accents.lastIndex)
+    val colors = remember(idx, dark) {
+        val (primary, onPrimary) = Brand.Accents[idx]
+        if (dark) {
+            darkColorScheme(
+                primary = primary, onPrimary = onPrimary,
+                primaryContainer = primary, onPrimaryContainer = onPrimary,
+                secondary = primary, onSecondary = onPrimary,
+                secondaryContainer = Brand.Raised, onSecondaryContainer = Brand.Text,
+                tertiary = primary, onTertiary = onPrimary,
+                background = Brand.Ink, onBackground = Brand.Text,
+                surface = Brand.Ink, onSurface = Brand.Text,
+                surfaceVariant = Brand.Raised, onSurfaceVariant = Brand.TextDim,
+                surfaceContainerLowest = Brand.Ink, surfaceContainerLow = Brand.Surface,
+                surfaceContainer = Brand.Surface, surfaceContainerHigh = Brand.Raised, surfaceContainerHighest = Brand.Raised,
+                outline = Brand.TextDim, outlineVariant = Brand.Line,
+                error = Brand.Bad, onError = Color.White,
+            )
+        } else {
+            lightColorScheme(
+                primary = primary, onPrimary = onPrimary,
+                primaryContainer = primary, onPrimaryContainer = onPrimary,
+                secondary = primary, onSecondary = onPrimary,
+                secondaryContainer = Brand.LightRaised, onSecondaryContainer = Brand.LightText,
+                tertiary = primary, onTertiary = onPrimary,
+                background = Brand.Paper, onBackground = Brand.LightText,
+                surface = Brand.Paper, onSurface = Brand.LightText,
+                surfaceVariant = Brand.LightRaised, onSurfaceVariant = Brand.LightDim,
+                surfaceContainerLowest = Brand.Paper, surfaceContainerLow = Brand.LightSurface,
+                surfaceContainer = Brand.LightSurface, surfaceContainerHigh = Brand.LightRaised, surfaceContainerHighest = Brand.LightRaised,
+                outline = Brand.LightDim, outlineVariant = Brand.LightLine,
+                error = Brand.Bad, onError = Color.White,
+            )
+        }
     }
     MaterialTheme(colorScheme = colors, typography = OrbitType, shapes = OrbitShapes, content = content)
 }
 
 /**
- * The Orbit mark, drawn from the same arcs as the app icon. While the app is
- * looking for the watch the body circles the ring, as it does on the watch's
- * own start-up screen; once the watch is found it finishes the lap and
- * settles into its gap. With animations turned off in Android it stays put.
+ * Flat Metro Orbit mark: sharp flat-capped 270° geometric ring in monochrome
+ * ink + orbiting diamond satellite in the active Metro accent. Zero gradients,
+ * zero per-frame allocations.
  */
 @Composable
 fun OrbitMark(searching: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val ring = remember { PathParser().parsePathString(RING).toPath() }
+    val ringColor = MaterialTheme.colorScheme.onBackground
+    val accentColor = MaterialTheme.colorScheme.primary
     val still = remember {
         android.provider.Settings.Global.getFloat(
             context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
         ) == 0f
     }
     val angle = remember { Animatable(REST) }
+    val diamond = remember { Path() }
 
     LaunchedEffect(searching, still) {
         if (searching && !still) {
-            while (true) angle.animateTo(angle.value + 360f, tween(2600, easing = LinearEasing))
+            while (true) angle.animateTo(angle.value + 360f, tween(2400, easing = LinearEasing))
         } else {
             val home = REST + ceil((angle.value - REST) / 360f) * 360f
-            angle.animateTo(home, tween(900, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+            angle.animateTo(home, tween(800, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
             angle.snapTo(REST)
         }
     }
 
-    // The mark's own colours, never the accent: deeper ones on a light ground.
-    val near = if (dark) Color(0xFF7AB0FF) else Color(0xFF2F6FE6)
-    val far = if (dark) Color(0xFFC9B3FF) else Color(0xFF7E5BE8)
-    val body = if (dark) Color(0xFFFFB68C) else Color(0xFFE87A33)
     Canvas(modifier) {
-        scale(size.minDimension / 108f, pivot = Offset.Zero) {
-            drawPath(ring, Brush.linearGradient(listOf(near, far), Offset(34.91f, 73.09f), Offset(73.09f, 34.91f)))
-            val turn = Math.toRadians(angle.value.toDouble())
-            drawCircle(body, 6f, Offset(54f + 24.75f * cos(turn).toFloat(), 54f + 24.75f * sin(turn).toFloat()))
-        }
+        val side = size.minDimension
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val stroke = side * 0.105f
+        val r = side * 0.36f
+
+        // 270° flat-capped broken ring leaving a crisp 90° top-left gap for the satellite.
+        drawArc(
+            color = ringColor,
+            startAngle = -90f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(cx - r, cy - r),
+            size = Size(r * 2f, r * 2f),
+            style = Stroke(width = stroke, cap = StrokeCap.Butt),
+        )
+
+        val rad = Math.toRadians(angle.value.toDouble())
+        val dx = cx + (r * cos(rad)).toFloat()
+        val dy = cy + (r * sin(rad)).toFloat()
+        val d = side * 0.115f
+        diamond.reset()
+        diamond.moveTo(dx, dy - d)
+        diamond.lineTo(dx + d, dy)
+        diamond.lineTo(dx, dy + d)
+        diamond.lineTo(dx - d, dy)
+        diamond.close()
+        drawPath(diamond, color = accentColor)
     }
 }
 
-// The ring's outline and the body's resting place, from assets/logo/orbit-mark.svg (a 108 unit square).
-private const val RING = "M78.627,42.932 A27.000,27.000 0 1 1 65.068,29.373 A9.600,9.600 0 0 0 62.408,33.420 " +
-    "A19.500,19.500 0 1 0 74.580,45.592 A9.600,9.600 0 0 0 78.627,42.932 Z"
-private const val REST = -45f
+private const val REST = 225f

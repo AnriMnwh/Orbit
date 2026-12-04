@@ -311,7 +311,11 @@ class WatchLink(
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            if (g === gatt) finished()
+            if (g !== gatt) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "characteristic write failed ($status)")
+            }
+            finished()
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {

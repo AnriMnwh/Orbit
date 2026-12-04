@@ -1,4 +1,4 @@
-/* Torch and Timer. */
+/* Metro Flashlight, Timer, and Stopwatch. */
 #include <stdio.h>
 
 #include "../ui/ui.h"
@@ -10,7 +10,7 @@ static bool torch_sos;
 
 static void torch_paint(lv_obj_t *scr)
 {
-    static const uint32_t colors[] = {0xFFFFFF, 0xFF2A1A, 0xFFB45A};
+    static const uint32_t colors[] = {0xFFFFFF, 0xE51400, 0xFA6800};
     lv_obj_set_style_bg_color(scr, lv_color_hex(colors[torch_color % 3]), 0);
 }
 
@@ -21,7 +21,6 @@ static void torch_tap(lv_event_t *e)
     torch_paint(lv_event_get_target_obj(e));
 }
 
-/* Hold to flash SOS in Morse: three short, three long, three short. */
 static void torch_hold(lv_event_t *e)
 {
     LV_UNUSED(e);
@@ -32,7 +31,6 @@ static void torch_hold(lv_event_t *e)
 
 static void torch_blink(lv_timer_t *t)
 {
-    /* One character per 200 ms: '1' lit, '0' dark. */
     static const char pattern[] = "101010001110111011100010101000000";
     lv_obj_t *scr = lv_timer_get_user_data(t);
     if (!torch_sos) return;
@@ -45,7 +43,7 @@ static void torch_blink(lv_timer_t *t)
 static void torch_closed(lv_event_t *e)
 {
     LV_UNUSED(e);
-    if (S.display == DISPLAY_ACTIVE) svc_brightness(shell_brightness()); /* keeps the battery-saver cap */
+    if (S.display == DISPLAY_ACTIVE) svc_brightness(shell_brightness());
 }
 
 static void torch_create(lv_obj_t *scr)
@@ -61,27 +59,25 @@ static void torch_create(lv_obj_t *scr)
 }
 
 const app_t app_torch = {
-    .id = "torch", .name = "Flashlight", .icon = &ic_torch_48, .color = 0xFDD663,
+    .id = "torch", .name = "Flashlight", .icon = &ic_torch_48, .color = 0xF0A30A,
     .create = torch_create, .keep_awake = true, .no_clock = true,
 };
 
-/* ------------------------------------------------------------------ timer */
+/* ----------------------------------------------------- Timer & Stopwatch */
 
-/* The countdown and stopwatch keep running after the app is closed; only the
- * widgets below belong to the screen. */
 static struct {
-    int set_s;          /* chosen duration */
+    int set_s;
     bool running;
-    uint32_t end_ms;    /* when running */
-    int left_ms;        /* when paused */
-    bool sw_mode;       /* showing the stopwatch */
+    uint32_t end_ms;
+    int left_ms;
+    bool sw_mode;
     bool sw_running;
     uint32_t sw_start_ms;
     uint32_t sw_acc_ms;
-    lv_timer_t *watch;  /* fires the alarm even with the app closed */
+    lv_timer_t *watch;
 } T = {.set_s = 300, .left_ms = 300000};
 
-static lv_obj_t *t_scr, *t_title, *t_time, *t_arc, *t_go, *t_left, *t_right;
+static lv_obj_t *t_scr, *t_title, *t_time, *t_bar, *t_go, *t_left, *t_right;
 
 static int timer_left_ms(void)
 {
@@ -99,28 +95,29 @@ static void timer_paint(void)
 {
     if (!t_scr) return;
     char buf[24];
-    lv_color_t c = lv_color_hex(0xFF7A45);
+    lv_color_t acc = ui_accent();
     if (T.sw_mode) {
         uint32_t ms = stopwatch_ms();
         snprintf(buf, sizeof(buf), "%02u:%02u.%u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60), (unsigned)(ms / 100 % 10));
-        ui_arc_set(t_arc, (int)(ms / 1000 % 60 * 100 / 60));
-        ui_icon_set(ui_btn_icon(t_go), T.sw_running ? &ic_pause_48 : &ic_play_48, lv_color_black());
+        ui_bar_set(t_bar, (int)(ms / 1000 % 60 * 100 / 60));
+        ui_icon_set(ui_btn_icon(t_go), T.sw_running ? &ic_pause_48 : &ic_play_48, ui_on_accent());
         ui_icon_set(ui_btn_icon(t_left), &ic_restart_48, C_TEXT);
         lv_obj_add_flag(t_right, LV_OBJ_FLAG_HIDDEN);
     } else {
         int left = timer_left_ms();
         int s = (left + 999) / 1000;
         snprintf(buf, sizeof(buf), "%02d:%02d", s / 60, s % 60);
-        ui_arc_set(t_arc, T.set_s ? left / 10 / T.set_s : 0);
-        ui_icon_set(ui_btn_icon(t_go), T.running ? &ic_pause_48 : &ic_play_48, lv_color_black());
+        ui_bar_set(t_bar, T.set_s ? left / 10 / T.set_s : 0);
+        ui_icon_set(ui_btn_icon(t_go), T.running ? &ic_pause_48 : &ic_play_48, ui_on_accent());
         bool fresh = !T.running && T.left_ms == T.set_s * 1000;
         ui_icon_set(ui_btn_icon(t_left), fresh ? &ic_minus_48 : &ic_restart_48, C_TEXT);
         if (fresh) lv_obj_remove_flag(t_right, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(t_right, LV_OBJ_FLAG_HIDDEN);
     }
+    lv_obj_set_style_bg_color(t_go, acc, 0);
+    lv_obj_set_style_border_color(t_go, acc, 0);
     ui_label_set(t_time, buf);
     ui_label_set(t_title, T.sw_mode ? "STOPWATCH" : "TIMER");
-    lv_obj_set_style_arc_color(t_arc, c, LV_PART_INDICATOR);
 }
 
 static void timer_watch(lv_timer_t *t)
@@ -130,13 +127,13 @@ static void timer_watch(lv_timer_t *t)
         T.running = false;
         T.left_ms = T.set_s * 1000;
         svc_sound(SND_ALARM);
-        shell_alert("Time's up", "Your timer has finished.");
+        shell_alert("time's up", "Your timer has finished.");
     }
     if (!T.running && T.watch) {
         lv_timer_delete(T.watch);
         T.watch = NULL;
     }
-    if (S.display == DISPLAY_ACTIVE || !T.running) timer_paint(); /* a running readout is parked while resting */
+    if (S.display == DISPLAY_ACTIVE || !T.running) timer_paint();
 }
 
 static void timer_go(lv_event_t *e)
@@ -157,7 +154,6 @@ static void timer_go(lv_event_t *e)
     timer_paint();
 }
 
-/* For the chip on the watch face: is a countdown or stopwatch running? */
 bool timer_ongoing(char *text, size_t len, bool *stopwatch)
 {
     if (T.running) {
@@ -175,7 +171,6 @@ bool timer_ongoing(char *text, size_t len, bool *stopwatch)
     return false;
 }
 
-/* Starts a countdown from outside the app (the assistant uses this). */
 void timer_start(int seconds)
 {
     if (seconds < 1) seconds = 1;
@@ -230,49 +225,40 @@ static void timer_closed(lv_event_t *e)
     t_scr = NULL;
 }
 
-/* Timer and Stopwatch are two apps, as on a Pixel Watch, sharing one screen. */
 static void clock_screen(lv_obj_t *scr, bool stopwatch)
 {
     T.sw_mode = stopwatch;
     t_scr = scr;
     lv_obj_add_event_cb(scr, timer_closed, LV_EVENT_DELETE, NULL);
 
-    t_arc = ui_arc(scr, 442, 10, C_SURF, lv_color_hex(0xFF7A45), 270, 360);
-    lv_obj_center(t_arc);
-
-    t_title = ui_label(scr, "", F16, C_DIM);
+    lv_color_t acc = ui_accent();
+    t_title = ui_label(scr, "", F14, acc);
     lv_obj_set_style_text_letter_space(t_title, 2, 0);
     lv_obj_align(t_title, LV_ALIGN_TOP_MID, 0, 62);
 
     t_time = ui_label(scr, "", &font_num_big, C_TEXT);
-    lv_obj_align(t_time, LV_ALIGN_CENTER, 0, -34);
+    lv_obj_align(t_time, LV_ALIGN_CENTER, 0, -48);
 
-    t_left = ui_round_btn(scr, 72, C_SURF2, &ic_minus_48, C_TEXT, timer_left_btn, NULL);
-    lv_obj_align(t_left, LV_ALIGN_CENTER, -106, 88);
-    t_go = ui_round_btn(scr, 96, lv_color_hex(0xFF7A45), &ic_play_48, lv_color_black(), timer_go, NULL);
-    lv_obj_align(t_go, LV_ALIGN_CENTER, 0, 88);
-    t_right = ui_round_btn(scr, 72, C_SURF2, &ic_plus_48, C_TEXT, timer_right_btn, NULL);
-    lv_obj_align(t_right, LV_ALIGN_CENTER, 106, 88);
+    t_bar = ui_bar(scr, 310, 4, C_SURF2, acc);
+    lv_obj_align(t_bar, LV_ALIGN_CENTER, 0, 14);
+
+    t_left = ui_ring_btn(scr, 72, &ic_minus_48, C_TEXT, timer_left_btn, NULL);
+    lv_obj_align(t_left, LV_ALIGN_CENTER, -110, 92);
+    t_go = ui_round_btn(scr, 94, acc, &ic_play_48, ui_on_accent(), timer_go, NULL);
+    lv_obj_align(t_go, LV_ALIGN_CENTER, 0, 92);
+    t_right = ui_ring_btn(scr, 72, &ic_plus_48, C_TEXT, timer_right_btn, NULL);
+    lv_obj_align(t_right, LV_ALIGN_CENTER, 110, 92);
 
     ui_timer_visual(scr, timer_refresh, 100, NULL);
     timer_paint();
 }
 
-/* Not "timer_create": the C library already has a function of that name. */
-static void timer_app_create(lv_obj_t *scr)
-{
-    clock_screen(scr, false);
-}
-
-static void stopwatch_app_create(lv_obj_t *scr)
-{
-    clock_screen(scr, true);
-}
+static void timer_create(lv_obj_t *scr)     { clock_screen(scr, false); }
+static void stopwatch_create(lv_obj_t *scr) { clock_screen(scr, true); }
 
 const app_t app_timer = {
-    .id = "timer", .name = "Timer", .icon = &ic_hourglass_48, .color = 0xFF7A45, .create = timer_app_create,
+    .id = "timer", .name = "Timer", .icon = &ic_hourglass_48, .color = 0xFA6800, .create = timer_create,
 };
-
 const app_t app_stopwatch = {
-    .id = "stopwatch", .name = "Stopwatch", .icon = &ic_timer_48, .color = 0xFFB68C, .create = stopwatch_app_create,
+    .id = "stopwatch", .name = "Stopwatch", .icon = &ic_timer_48, .color = 0xFA6800, .create = stopwatch_create,
 };

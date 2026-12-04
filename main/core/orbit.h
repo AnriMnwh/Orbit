@@ -13,9 +13,10 @@
 
 #include "lvgl.h"
 
-#define ORBIT_VERSION "1.0.0"
+#define ORBIT_VERSION "2.0.0"
 #define SCR 466 /* round 466 x 466 panel */
 #define SCR_C (SCR / 2)
+#define ACCENT_COUNT 8
 
 /* ------------------------------------------------------------------ events */
 
@@ -258,7 +259,8 @@ typedef struct {
     uint16_t step_goal;
     uint8_t face_order[FACE_COUNT]; /* visible watch faces in order; 0xFF ends/unused */
     uint8_t face_style[FACE_COUNT]; /* 0..2 style variant per face */
-    uint8_t grid_launcher;          /* 0 = curved list, 1 = 3-col icon grid */
+    uint8_t grid_launcher;          /* 0 = alphabetical list, 1 = compact grid */
+    uint8_t theme_light;            /* 0 = Dark (AMOLED black), 1 = Light (Metro white) */
 } settings_t;
 
 extern settings_t CFG;

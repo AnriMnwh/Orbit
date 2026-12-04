@@ -2,9 +2,9 @@
 #pragma once
 #include "lvgl.h"
 
-/* The Orbit mark for the boot screen: the ring in its own colours, and
- * the body that circles it as a separate one-colour picture. */
+/* Flat Metro Orbit mark: crisp A8 alpha masks tinted dynamically to
+ * ui_text() (ring) and ui_accent() (diamond satellite). */
 extern const lv_image_dsc_t logo_ring, logo_dot;
-#define LOGO_ORBIT_PX 56   /* the body's distance from the ring's centre */
-#define LOGO_BODY_COLOR 0xFFB68C
+#define LOGO_ORBIT_PX 55
+#define LOGO_BODY_COLOR 0xE6007E
 

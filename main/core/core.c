@@ -13,7 +13,7 @@ orbit_state_t S = {
 
 /* --------------------------------------------------------------------- bus */
 
-#define BUS_MAX 40
+#define BUS_MAX 64
 static struct {
     bus_cb_t cb;
     void *user;
@@ -46,7 +46,9 @@ void bus_watch(lv_obj_t *owner, bus_cb_t cb, void *user)
 void bus_emit(evt_t e, void *data)
 {
     for (int i = 0; i < BUS_MAX; i++) {
-        if (subs[i].cb) subs[i].cb(e, data, subs[i].user);
+        bus_cb_t cb = subs[i].cb;
+        void *user = subs[i].user;
+        if (cb) cb(e, data, user);
     }
 }
 
@@ -88,13 +90,12 @@ void notif_clear(void)
 
 /* ---------------------------------------------------------------- settings */
 
-#define CFG_VERSION 7
+#define CFG_VERSION 8
 
 /* Settings v5 and v6 stored only the fields up to step_goal (v5 left
- * custom_face as padding), with the old face numbering (Digital, Analog,
- * Photo, Vision, TV wall, Modular, Minimal, Custom) and complication
- * numbering (Battery, Steps, Weather, Day, None). */
+ * custom_face as padding); v7 added face_order, face_style, grid_launcher. */
 #define CFG_OLD_SIZE offsetof(settings_t, face_order)
+#define CFG_V7_SIZE offsetof(settings_t, theme_light)
 _Static_assert(CFG_OLD_SIZE == 30, "settings v5/v6 prefix layout changed");
 
 settings_t CFG;
@@ -110,28 +111,37 @@ static void settings_defaults(void)
         .raise_to_wake = 1,
         .dnd = 0,
         .clock_24h = 0,
-        .accent = 0,
+        .accent = 0, /* Zune Magenta */
         .photo_minutes = 5,
         .sound = 1,
         .tz_minutes = 0,
         .comp_left = COMP_BATTERY,
         .comp_right = COMP_STEPS,
-        .tiles = {TILE_MUSIC, TILE_ACTIVITY, TILE_WEATHER, TILE_TIMER},
+        .tiles = {TILE_MUSIC, TILE_ACTIVITY, TILE_WEATHER, TILE_TIMER, TILE_ALARM, TILE_AGENDA},
         .volume = 70,
         .previews = 1,
         .step_goal = 8000,
         .face_order = {FACE_DIGITAL, FACE_ANALOG, FACE_MODULAR, FACE_PHOTO, FACE_MINIMAL, FACE_CUSTOM},
         .face_style = {0},
         .grid_launcher = 0,
+        .theme_light = 0,
     };
 }
 
-/* Keeps v5/v6 settings across an OTA upgrade; new fields take their defaults. */
+/* Keeps v5/v6/v7 settings across an OTA upgrade; new fields take their defaults. */
 static bool settings_upgrade(void)
 {
     static const uint8_t old_faces[] = {FACE_DIGITAL, FACE_ANALOG,  FACE_PHOTO,  FACE_DIGITAL,
                                         FACE_DIGITAL, FACE_MODULAR, FACE_MINIMAL, FACE_CUSTOM};
     settings_t old;
+    /* v7 had 43 used bytes + 1 trailing pad byte = 44 bytes (same sizeof as v8). */
+    if (svc_kv_load("cfg", &old, sizeof(old)) && old.version == 7) {
+        settings_defaults();
+        memcpy(&CFG, &old, CFG_V7_SIZE);
+        CFG.version = CFG_VERSION;
+        CFG.theme_light = 0;
+        return true;
+    }
     if (!svc_kv_load("cfg", &old, CFG_OLD_SIZE) || (old.version != 5 && old.version != 6)) return false;
     settings_defaults();
     memcpy(&CFG, &old, CFG_OLD_SIZE);
@@ -149,13 +159,16 @@ void settings_load(void)
         settings_defaults();
     }
     if (CFG.brightness < 5) CFG.brightness = 5;
+    if (CFG.brightness > 100) CFG.brightness = 100;
     if (CFG.timeout_s < 5) CFG.timeout_s = 5;
     if (CFG.face >= FACE_COUNT) CFG.face = FACE_DIGITAL;
     if (CFG.aod_mode >= AOD_COUNT) CFG.aod_mode = AOD_CLOCK;
+    if (CFG.accent >= ACCENT_COUNT) CFG.accent = 0;
     if (CFG.comp_left >= COMP_COUNT) CFG.comp_left = COMP_BATTERY;
     if (CFG.comp_right >= COMP_COUNT) CFG.comp_right = COMP_STEPS;
     if (CFG.volume > 100) CFG.volume = 70;
     if (CFG.step_goal < 1000) CFG.step_goal = 8000;
+    CFG.theme_light = CFG.theme_light ? 1 : 0;
     for (int i = 0; i < TILE_SLOTS; i++) {
         if (CFG.tiles[i] >= TILE_KINDS) CFG.tiles[i] = TILE_NONE;
     }
@@ -271,12 +284,12 @@ static void custom_faces_defaults(void)
     CUSTOM_FACE_COUNT = 2;
     memset(CUSTOM_FACES, 0, sizeof(CUSTOM_FACES));
     CUSTOM_FACES[0] = (custom_face_t){
-        .name = "Midnight", .style = CF_STYLE_MINIMAL, .accent = 0,
-        .photo_idx = 0, .show_date = 1, .show_comps = 0, .bg_hex = 0x071224,
+        .name = "Zune", .style = CF_STYLE_MINIMAL, .accent = 0,
+        .photo_idx = 0, .show_date = 1, .show_comps = 0, .bg_hex = 0x000000,
     };
     CUSTOM_FACES[1] = (custom_face_t){
-        .name = "Ember", .style = CF_STYLE_COMPACT, .accent = 4,
-        .photo_idx = 0, .show_date = 1, .show_comps = 1, .bg_hex = 0x1A0B0A,
+        .name = "Ember", .style = CF_STYLE_COMPACT, .accent = 1,
+        .photo_idx = 0, .show_date = 1, .show_comps = 1, .bg_hex = 0x0E0704,
     };
 }
 
@@ -292,7 +305,7 @@ void custom_faces_load(void)
     for (int i = 0; i < CUSTOM_FACE_COUNT; i++) {
         CUSTOM_FACES[i].name[sizeof(CUSTOM_FACES[i].name) - 1] = 0;
         if (CUSTOM_FACES[i].style >= CF_STYLE_COUNT) CUSTOM_FACES[i].style = CF_STYLE_DIGITAL;
-        if (CUSTOM_FACES[i].accent >= 6) CUSTOM_FACES[i].accent = 0;
+        if (CUSTOM_FACES[i].accent >= ACCENT_COUNT) CUSTOM_FACES[i].accent = 0;
     }
     if (CFG.custom_face >= CUSTOM_FACE_COUNT) CFG.custom_face = 0;
 }

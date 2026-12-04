@@ -1,16 +1,16 @@
 package com.anari.orbit
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -25,13 +25,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 internal fun FirmwareUpdate(watch: WatchState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val ota = watch.ota?.takeIf { System.currentTimeMillis() < it.expiresAtMs }
+    val ota = watch.ota?.takeIf { SystemClock.elapsedRealtime() < it.expiresAtMs }
 
     var host by remember { mutableStateOf("orbit.local") }
     var pin by remember { mutableStateOf("") }
@@ -62,12 +62,11 @@ internal fun FirmwareUpdate(watch: WatchState) {
             pickedUri = uri
             statusMsg = ""
             isError = false
-            // Asking the document provider for the file's name is a call to another app.
             scope.launch { pickedName = withContext(Dispatchers.IO) { OtaUpdater.fileName(context, uri) } }
         }
     }
 
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (watch.firmware.isNotEmpty()) {
             Text("Current: ${watch.firmware}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -87,9 +86,12 @@ internal fun FirmwareUpdate(watch: WatchState) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(enabled = progress == null, onClick = { picker.launch(arrayOf("*/*")) }) {
-                Text(if (pickedName.isEmpty()) "Choose .bin file" else pickedName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            MetroButton(
+                text = if (pickedName.isEmpty()) "Choose .bin file" else pickedName.take(22),
+                primary = false,
+                enabled = progress == null,
+                onClick = { picker.launch(arrayOf("*/*")) },
+            )
             TextButton(onClick = { manual = !manual }) {
                 Text(if (manual) "Hide IP/PIN" else "Enter IP & PIN")
             }
@@ -100,6 +102,7 @@ internal fun FirmwareUpdate(watch: WatchState) {
                 value = host,
                 onValueChange = { host = it },
                 modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape,
                 label = { Text("Watch IP or hostname") },
                 placeholder = { Text("orbit.local or 192.168.4.1") },
                 singleLine = true,
@@ -108,6 +111,7 @@ internal fun FirmwareUpdate(watch: WatchState) {
                 value = pin,
                 onValueChange = { pin = it.filter(Char::isDigit).take(6) },
                 modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape,
                 label = { Text("6-digit PIN") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
@@ -115,7 +119,12 @@ internal fun FirmwareUpdate(watch: WatchState) {
         }
 
         progress?.let { p ->
-            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = { p },
+                modifier = Modifier.fillMaxWidth().height(4.dp),
+                strokeCap = StrokeCap.Butt,
+                drawStopIndicator = {},
+            )
         }
 
         if (statusMsg.isNotEmpty()) {
@@ -127,10 +136,12 @@ internal fun FirmwareUpdate(watch: WatchState) {
         }
 
         val canInstall = pickedUri != null && progress == null && OtaUpdater.isLocalHost(host) && pin.length == 6
-        Button(
+        MetroButton(
+            text = if (progress != null) "Installing…" else "Install firmware",
+            primary = true,
             enabled = canInstall,
             onClick = {
-                val uri = pickedUri ?: return@Button
+                val uri = pickedUri ?: return@MetroButton
                 progress = 0f
                 statusMsg = "Uploading firmware…"
                 isError = false
@@ -146,6 +157,6 @@ internal fun FirmwareUpdate(watch: WatchState) {
                     }
                 }
             },
-        ) { Text(if (progress != null) "Installing…" else "Install firmware") }
+        )
     }
 }

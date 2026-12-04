@@ -2,6 +2,14 @@
 #pragma once
 #include "lvgl.h"
 
+extern const lv_font_t font_selawik_sb_14;
+extern const lv_font_t font_selawik_16;
+extern const lv_font_t font_selawik_sb_16;
+extern const lv_font_t font_selawik_20;
+extern const lv_font_t font_selawik_24;
+extern const lv_font_t font_selawik_l_28;
+extern const lv_font_t font_selawik_l_36;
+extern const lv_font_t font_selawik_l_48;
 extern const lv_font_t font_num_hero_bold;
 extern const lv_font_t font_num_hero_light;
 extern const lv_font_t font_num_big;

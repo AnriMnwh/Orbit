@@ -46,7 +46,7 @@ extern const char index_html_end[] asm("_binary_index_html_end");
 static void wipe_string(cJSON *obj, const char *key)
 {
     cJSON *v = cJSON_GetObjectItem(obj, key);
-    if (cJSON_IsString(v) && v->valuestring) memset(v->valuestring, 0, strlen(v->valuestring));
+    if (cJSON_IsString(v) && v->valuestring) secure_zero(v->valuestring, strlen(v->valuestring));
 }
 
 static char *read_body(httpd_req_t *req, size_t max, size_t *len)
@@ -112,10 +112,19 @@ static const char *str_of(cJSON *obj, const char *key)
 static bool host_allowed(const char *host)
 {
     if (!host || !host[0]) return false;
+    for (const char *p = host; *p; p++) {
+        if ((unsigned char)*p <= 0x20 || (unsigned char)*p >= 0x7F) return false;
+    }
     char clean[64];
     strlcpy(clean, host, sizeof(clean));
     char *colon = strchr(clean, ':');
-    if (colon) *colon = 0;
+    if (colon) {
+        if (!colon[1]) return false;
+        for (const char *p = colon + 1; *p; p++) {
+            if (!isdigit((unsigned char)*p)) return false;
+        }
+        *colon = 0;
+    }
     if (strcasecmp(clean, "orbit.local") == 0) return true;
     if (strcmp(clean, "192.168.4.1") == 0) return true;
     if (S.wifi.ip[0] && strcmp(clean, S.wifi.ip) == 0) return true;
@@ -243,12 +252,15 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "storage_total_kb", total);
     cJSON_AddNumberToObject(r, "storage_free_kb", free_kb);
     cJSON_AddBoolToObject(r, "time_valid", svc_time_valid());
+    cJSON_AddNumberToObject(r, "accent", CFG.accent);
+    cJSON_AddBoolToObject(r, "theme_light", CFG.theme_light != 0);
     /* The key is only tested for, never sent: the buffer fits the longest key the page accepts. */
     cJSON_AddBoolToObject(r, "has_ai_key", net_secret_get("ai_key", tmp, sizeof(tmp)));
-    memset(tmp, 0, sizeof(tmp));
-    cJSON_AddBoolToObject(r, "has_camera", net_secret_get("cam_ssid", tmp, sizeof(tmp)));
-    cJSON_AddStringToObject(r, "camera_ssid", tmp);
-    memset(tmp, 0, sizeof(tmp));
+    secure_zero(tmp, sizeof(tmp));
+    bool has_cam = net_secret_get("cam_ssid", tmp, sizeof(tmp));
+    cJSON_AddBoolToObject(r, "has_camera", has_cam);
+    cJSON_AddStringToObject(r, "camera_ssid", has_cam ? tmp : "");
+    secure_zero(tmp, sizeof(tmp));
     cJSON_AddNumberToObject(r, "tiles_done", done);
     cJSON_AddNumberToObject(r, "tiles_total", queued);
     cJSON_AddStringToObject(r, "phone", S.link.status == LINK_CONNECTED ? S.link.name : "");
@@ -268,8 +280,11 @@ static esp_err_t h_scan(httpd_req_t *req)
         if (aps && esp_wifi_scan_get_ap_records(&n, aps) == ESP_OK) {
             for (int i = 0; i < n; i++) {
                 if (!aps[i].ssid[0]) continue;
+                char ssid_s[33];
+                memcpy(ssid_s, aps[i].ssid, 32);
+                ssid_s[32] = 0;
                 cJSON *o = cJSON_CreateObject();
-                cJSON_AddStringToObject(o, "ssid", (const char *)aps[i].ssid);
+                cJSON_AddStringToObject(o, "ssid", ssid_s);
                 cJSON_AddNumberToObject(o, "rssi", aps[i].rssi);
                 cJSON_AddBoolToObject(o, "secure", aps[i].authmode != WIFI_AUTH_OPEN);
                 cJSON_AddItemToArray(list, o);
@@ -294,12 +309,13 @@ static esp_err_t h_wifi(httpd_req_t *req)
     char *body = read_body(req, 512, NULL);
     cJSON *j = body ? cJSON_Parse(body) : NULL;
     if (body) {
-        memset(body, 0, strlen(body));
+        secure_zero(body, strlen(body));
         free(body);
     }
     const char *ssid = j ? str_of(j, "ssid") : NULL;
     const char *pass = j ? str_of(j, "pass") : NULL;
     if (!ssid || !ssid[0] || strlen(ssid) > 32 || (pass && strlen(pass) > 64)) {
+        if (j) wipe_string(j, "pass");
         cJSON_Delete(j);
         return fail(req, "ssid required");
     }
@@ -359,6 +375,8 @@ static esp_err_t h_photo_get(httpd_req_t *req)
     snprintf(path, sizeof(path), PHOTO_DIR "/%s", clean);
     FILE *f = fopen(path, "rb");
     if (!f) return httpd_resp_send_404(req);
+    add_security_headers(req);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_type(req, "image/jpeg");
     char *buf = malloc(4096);
     size_t n;
@@ -553,7 +571,7 @@ static esp_err_t h_faces_set(httpd_req_t *req)
         int accent = num_of(o, "accent");
         int photo_idx = num_of(o, "photo_idx");
         m->items[i].style = (uint8_t)(style >= 0 && style < CF_STYLE_COUNT ? style : 0);
-        m->items[i].accent = (uint8_t)(accent >= 0 && accent < 6 ? accent : 0);
+        m->items[i].accent = (uint8_t)(accent >= 0 && accent < ACCENT_COUNT ? accent : 0);
         m->items[i].photo_idx = (uint8_t)(photo_idx >= 0 && photo_idx <= PHOTO_LIMIT ? photo_idx : 0);
         m->items[i].show_date = cJSON_IsTrue(cJSON_GetObjectItem(o, "show_date")) ? 1 : 0;
         m->items[i].show_comps = cJSON_IsTrue(cJSON_GetObjectItem(o, "show_comps")) ? 1 : 0;
@@ -574,7 +592,7 @@ static esp_err_t h_secrets(httpd_req_t *req)
     char *body = read_body(req, 1024, NULL);
     cJSON *j = body ? cJSON_Parse(body) : NULL;
     if (body) {
-        memset(body, 0, strlen(body));
+        secure_zero(body, strlen(body));
         free(body);
     }
     if (!cJSON_IsObject(j)) {
@@ -637,7 +655,8 @@ bool web_update_window_open(void)
 int svc_update_allow(void)
 {
     web_enable(true);
-    update_until = svc_millis() + UPDATE_WINDOW_S * 1000;
+    uint32_t dl = svc_millis() + UPDATE_WINDOW_S * 1000;
+    update_until = dl ? dl : 1;
     more_ota_notify();
     return UPDATE_WINDOW_S;
 }
@@ -655,7 +674,7 @@ static void restart_task(void *arg)
 static esp_err_t h_update(httpd_req_t *req)
 {
     if (!check_request(req)) return ESP_OK;
-    if (!update_until || (int32_t)(update_until - svc_millis()) < 0) {
+    if (!web_update_window_open()) {
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "On the watch: Settings, System, Allow update");
     }
     const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
@@ -732,7 +751,7 @@ void web_enable(bool on)
             server = NULL;
             ESP_LOGI(TAG, "setup page stopped");
         }
-        web_pin[0] = 0;
+        secure_zero(web_pin, sizeof(web_pin));
         net_release(NET_NEED_SETUP);
         web_publish();
         return;

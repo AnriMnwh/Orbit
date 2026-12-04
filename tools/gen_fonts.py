@@ -1,41 +1,55 @@
-"""Rasterises the large clock numerals into LVGL bitmap fonts.
+"""Rasterises the Selawik Metro type scale and hero numerals into LVGL bitmap fonts.
 
-LVGL's built-in Montserrat stops at 48 px and one weight. The watch face wants
-much bigger digits in two weights, so those are generated here from the
-Montserrat variable font (SIL Open Font License, see assets/fonts/OFL.txt).
+Uses Microsoft's open-source Selawik typeface (SIL Open Font License, see
+assets/fonts/Selawik-OFL.txt) across Light, Semilight, Regular, Semibold,
+and Bold weights for authentic Zune / Windows Phone 8-10 typography.
 
-  python tools/gen_fonts.py  -> main/assets/gen/fonts.c + fonts.h
+  python3 tools/gen_fonts.py  -> main/assets/gen/fonts.c + fonts.h
 """
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-TTF = ROOT / "assets" / "fonts" / "Montserrat-VariableFont.ttf"
+FONTS_DIR = ROOT / "assets" / "fonts"
 OUT = ROOT / "main" / "assets" / "gen"
 
+ASCII = "".join(chr(c) for c in range(0x20, 0x7F))
+EXTRA = "\u00B0\u00B1\u00B7\u00D7\u00F7\u2013\u2014\u2022"  # ° ± · × ÷ – — •
+UI_CHARS = ASCII + EXTRA
 DIGITS = "0123456789:"
-# name, pixel size, weight, characters
+
+# (c_name, ttf_file, pixel_size, chars, fallback_sym)
 FONTS = [
-    ("font_num_hero_bold", 150, 640, DIGITS),
-    ("font_num_hero_light", 150, 260, DIGITS),
-    ("font_num_big", 84, 520, DIGITS + ".-%"),
-    ("font_num_mid", 60, 560, DIGITS + ".-%/ "),
+    # Full UI type scale in Selawik
+    ("font_selawik_sb_14", "selawksb.ttf", 14, UI_CHARS, "&lv_font_montserrat_14"),
+    ("font_selawik_16",    "selawk.ttf",   16, UI_CHARS, "&lv_font_montserrat_16"),
+    ("font_selawik_sb_16", "selawksb.ttf", 16, UI_CHARS, "&lv_font_montserrat_16"),
+    ("font_selawik_20",    "selawk.ttf",   20, UI_CHARS, "&lv_font_montserrat_20"),
+    ("font_selawik_24",    "selawk.ttf",   24, UI_CHARS, "&lv_font_montserrat_20"),
+    ("font_selawik_l_28",  "selawksl.ttf", 28, UI_CHARS, "&lv_font_montserrat_20"),
+    ("font_selawik_l_36",  "selawkl.ttf",  36, UI_CHARS, "&lv_font_montserrat_20"),
+    ("font_selawik_l_48",  "selawkl.ttf",  48, UI_CHARS, "&lv_font_montserrat_20"),
+    # Hero clock & Live Tile numerals
+    ("font_num_hero_bold",  "selawksb.ttf", 142, DIGITS,             "NULL"),
+    ("font_num_hero_light", "selawkl.ttf",  142, DIGITS,             "NULL"),
+    ("font_num_big",        "selawkl.ttf",   84, DIGITS + ".-%\u00B0", "NULL"),
+    ("font_num_mid",        "selawksl.ttf",  54, DIGITS + ".-%/ \u00B0", "NULL"),
 ]
 
 
-def build(name, size, weight, chars):
-    font = ImageFont.truetype(str(TTF), size)
-    font.set_variation_by_axes([weight])
+def build(name, ttf_name, size, chars, fallback):
+    ttf_path = FONTS_DIR / ttf_name
+    font = ImageFont.truetype(str(ttf_path), size)
     ascent, descent = font.getmetrics()
-    pad = size
+    pad = max(size, 48)
 
     bitmap = bytearray()
     glyphs = []  # (bitmap_index, adv_w, box_w, box_h, ofs_x, ofs_y)
     codes = sorted(set(ord(c) for c in chars))
     for cp in codes:
         ch = chr(cp)
-        im = Image.new("L", (size * 3, size * 3), 0)
+        im = Image.new("L", (size * 3 + pad, size * 3 + pad), 0)
         ImageDraw.Draw(im).text((pad, pad), ch, font=font, fill=255)
         adv = round(font.getlength(ch) * 16)
         box = im.getbbox()
@@ -45,7 +59,10 @@ def build(name, size, weight, chars):
         x0, y0, x1, y1 = box
         crop = im.crop(box)
         w, h = crop.size
-        assert w < 256 and h < 256, f"{name}: glyph {ch!r} too large for LVGL's 8-bit box"
+        ox = x0 - pad
+        oy = (pad + ascent) - y1
+        assert 0 < w < 256 and 0 < h < 256, f"{name}: glyph {ch!r} size {w}x{h} out of uint8 range"
+        assert -128 <= ox <= 127 and -128 <= oy <= 127, f"{name}: glyph {ch!r} offset ({ox},{oy}) out of int8 range"
         index = len(bitmap)
         # 4 bpp, one continuous nibble stream per glyph (LVGL "plain" format).
         nib = [min(15, (p + 8) >> 4) for p in crop.getdata()]
@@ -53,9 +70,10 @@ def build(name, size, weight, chars):
             nib.append(0)
         for a, b in zip(nib[0::2], nib[1::2]):
             bitmap.append((a << 4) | b)
-        glyphs.append((index, adv, w, h, x0 - pad, (pad + ascent) - y1))
+        glyphs.append((index, adv, w, h, ox, oy))
 
     lo, hi = codes[0], codes[-1]
+    assert hi - lo < 65535, f"{name}: unicode span too large for SPARSE_TINY"
     c = []
     c.append(f"static const uint8_t {name}_bitmap[] = {{")
     for o in range(0, len(bitmap), 24):
@@ -82,23 +100,27 @@ def build(name, size, weight, chars):
     c.append("    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,")
     c.append("    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,")
     c.append(f"    .line_height = {ascent + descent}, .base_line = {descent},")
-    c.append("    .subpx = LV_FONT_SUBPX_NONE, .underline_position = -8, .underline_thickness = 4,")
-    c.append(f"    .dsc = &{name}_dsc, .fallback = NULL, .user_data = NULL,")
+    c.append("    .subpx = LV_FONT_SUBPX_NONE, .underline_position = -4, .underline_thickness = 2,")
+    c.append(f"    .dsc = &{name}_dsc, .fallback = {fallback}, .user_data = NULL,")
     c.append("};")
     c.append("")
-    print(f"{name}: {size}px w{weight}, {len(codes)} glyphs, {len(bitmap) // 1024} KB")
-    return c
+    print(f"{name}: {ttf_name} {size}px, {len(codes)} glyphs, {len(bitmap) / 1024:.1f} KB")
+    return c, len(bitmap)
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     c = ["/* Generated by tools/gen_fonts.py. Do not edit. */", '#include "fonts.h"', ""]
     h = ["/* Generated by tools/gen_fonts.py. Do not edit. */", "#pragma once", '#include "lvgl.h"', ""]
-    for name, size, weight, chars in FONTS:
-        c += build(name, size, weight, chars)
+    total = 0
+    for name, ttf_name, size, chars, fallback in FONTS:
+        lines, sz = build(name, ttf_name, size, chars, fallback)
+        c += lines
+        total += sz
         h.append(f"extern const lv_font_t {name};")
     (OUT / "fonts.c").write_text("\n".join(c) + "\n")
     (OUT / "fonts.h").write_text("\n".join(h) + "\n")
+    print(f"Total font bitmap size: {total / 1024:.1f} KB")
 
 
 if __name__ == "__main__":

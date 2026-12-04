@@ -3,124 +3,312 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orbit setup</title>
+<title>orbit — setup</title>
 <style>
-  :root { --bg:#0b0c0f; --card:#17191f; --line:#2a2d36; --text:#f4f5f7; --dim:#969ba7; --accent:#ff7a45; --ok:#4ade80; --bad:#ff5d5d; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  main { max-width:560px; margin:0 auto; padding:20px 16px 60px; }
-  header { display:flex; align-items:center; gap:14px; margin:8px 0 22px; }
-  .dot { width:44px; height:44px; border-radius:50%; border:5px solid var(--accent); flex:none; }
-  h1 { font-size:26px; margin:0; letter-spacing:-.01em; }
-  header p { margin:0; color:var(--dim); font-size:14px; }
-  section { background:var(--card); border-radius:22px; padding:18px; margin-bottom:14px; }
-  h2 { font-size:13px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); margin:0 0 12px; font-weight:600; }
-  p.note { color:var(--dim); font-size:14px; margin:8px 0 0; }
-  label { display:block; font-size:13px; color:var(--dim); margin:10px 0 4px; }
-  input, select { width:100%; background:#0f1014; color:var(--text); border:1px solid var(--line); border-radius:12px; padding:11px 12px; font:inherit; }
-  input:focus, select:focus { outline:2px solid var(--accent); outline-offset:1px; }
-  button { background:var(--accent); color:#000; border:0; border-radius:999px; padding:11px 20px; font:inherit; font-weight:600; cursor:pointer; margin-top:12px; }
-  button.ghost { background:#252830; color:var(--text); }
-  button:disabled { opacity:.5; }
-  .row { display:flex; gap:10px; } .row > * { flex:1; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:10px; margin-top:12px; }
-  .ph { position:relative; aspect-ratio:1; border-radius:50%; overflow:hidden; background:#000; }
-  .ph img { width:100%; height:100%; object-fit:cover; display:block; }
-  .ph button { position:absolute; inset:auto 0 0 0; margin:0; border-radius:0; padding:5px; font-size:12px; background:rgba(0,0,0,.72); color:#fff; }
-  .macro { border-top:1px solid var(--line); padding:10px 0; }
-  .macro:first-of-type { border-top:0; }
-  .mods { display:flex; gap:12px; flex-wrap:wrap; margin-top:8px; font-size:14px; }
-  .mods label { display:flex; align-items:center; gap:5px; margin:0; color:var(--text); }
-  .mods input { width:auto; }
-  #msg { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#252830; padding:10px 18px; border-radius:999px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
-  #msg.on { opacity:1; }
-  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:13px; background:#252830; margin-right:6px; }
-  .pill.ok { color:var(--ok); } .pill.bad { color:var(--bad); }
+  :root {
+    --bg: #000000;
+    --surf: #141414;
+    --surf2: #222222;
+    --line: #333333;
+    --text: #ffffff;
+    --dim: #9a9a9a;
+    --accent: #e6007e;
+    --on-accent: #ffffff;
+    --ok: #00a300;
+    --bad: #e51400;
+  }
+  html.light {
+    --bg: #ffffff;
+    --surf: #f2f2f2;
+    --surf2: #e2e2e2;
+    --line: #cccccc;
+    --text: #000000;
+    --dim: #555555;
+  }
+  * { box-sizing: border-box; border-radius: 0; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", "Selawik", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 780px; margin: 0 auto; padding: 32px clamp(24px, 6vw, 48px) 84px; }
+
+  /* Brand header */
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .mark { width: 42px; height: 42px; flex: none; display: block; }
+  .kicker { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); margin: 0; }
+  .wordmark { font-size: 36px; font-weight: 300; line-height: 1.05; letter-spacing: -.02em; margin: 0; }
+  .theme-btn { background: transparent; color: var(--text); border: 2px solid var(--line); padding: 7px 14px; font: 600 12px/1 inherit; letter-spacing: .1em; text-transform: uppercase; cursor: pointer; margin: 0; }
+  .theme-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Live status tile strip */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 28px; }
+  .tile { background: var(--surf); padding: 14px; min-height: 84px; display: flex; flex-direction: column; justify-content: space-between; border-left: 4px solid transparent; }
+  .tile.acc { background: var(--accent); color: var(--on-accent); }
+  .tile.acc .tk, .tile.acc .ts { color: var(--on-accent); opacity: .82; }
+  .tile.ok { border-left-color: var(--ok); }
+  .tile.bad { border-left-color: var(--bad); }
+  .tk { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .tv { font-size: 26px; font-weight: 300; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ts { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Zune Desktop horizontal lowercase pivot */
+  nav.pivot { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); margin-bottom: 24px; padding-bottom: 2px; }
+  nav.pivot::-webkit-scrollbar { display: none; }
+  nav.pivot button { background: transparent; border: 0; border-bottom: 3px solid transparent; color: var(--text); opacity: .4; font: 300 32px/1.2 inherit; padding: 0 0 8px; margin: 0 0 -3px; cursor: pointer; white-space: nowrap; transition: opacity .15s; }
+  nav.pivot button:hover { opacity: .75; }
+  nav.pivot button.on { opacity: 1; border-bottom-color: var(--accent); }
+
+  .pane { display: none; }
+  .pane.on { display: block; }
+
+  /* Flat chromeless blocks */
+  .block { margin-bottom: 28px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+  .block:last-child { border-bottom: 0; }
+  h2 { font-size: 12px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); margin: 0 0 4px; }
+  h3 { font-size: 26px; font-weight: 300; margin: 0 0 14px; line-height: 1.15; }
+  p.note { color: var(--dim); font-size: 13px; margin: 10px 0 0; }
+  label { display: block; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 14px 0 6px; }
+  input, select { width: 100%; background: var(--bg); color: var(--text); border: 2px solid var(--line); padding: 10px 12px; font: inherit; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  input[type=file] { background: var(--surf); border: 2px dashed var(--line); padding: 14px; cursor: pointer; }
+  input[type=color] { height: 44px; padding: 3px; cursor: pointer; }
+
+  /* Sharp WP8 / W10M buttons */
+  .btn { background: var(--accent); color: var(--on-accent); border: 2px solid var(--accent); padding: 10px 22px; font: 600 14px/1.2 inherit; cursor: pointer; margin-top: 14px; display: inline-block; }
+  .btn:hover { filter: brightness(1.1); }
+  .btn.ghost { background: transparent; color: var(--text); border-color: var(--text); }
+  .btn.ghost:hover { background: var(--surf2); filter: none; }
+  .btn.danger { background: transparent; color: var(--bad); border-color: var(--bad); }
+  .btn:disabled { opacity: .45; cursor: default; filter: none; }
+
+  .row { display: flex; gap: 10px; align-items: flex-end; }
+  .row > * { flex: 1; min-width: 0; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+  .badge { display: inline-block; padding: 4px 10px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; background: var(--surf); border-left: 4px solid var(--line); margin-bottom: 10px; }
+  .badge.ok { border-left-color: var(--ok); }
+  .badge.bad { border-left-color: var(--bad); }
+
+  /* Square Metro photo tiles with watch circle guide */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 16px; }
+  .ph { position: relative; aspect-ratio: 1; background: var(--surf); overflow: hidden; }
+  .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ph::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; border: 1px dashed rgba(255,255,255,.35); pointer-events: none; }
+  .ph button { position: absolute; inset: auto 0 0 0; margin: 0; border: 0; padding: 6px; font: 600 11px/1 inherit; letter-spacing: .08em; text-transform: uppercase; background: rgba(0,0,0,.78); color: #fff; cursor: pointer; }
+  .ph button:hover { background: var(--bad); }
+
+  /* Flat list items (keys & custom faces) */
+  .item { background: var(--surf); border-left: 4px solid var(--accent); padding: 14px; margin-bottom: 8px; }
+  .item-head { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+  .mods { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .mods label { display: flex; align-items: center; gap: 6px; margin: 0; text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 400; color: var(--text); cursor: pointer; }
+  .mods input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+
+  /* Linear Metro progress bar */
+  .prog { width: 100%; height: 4px; background: var(--surf2); margin-top: 14px; display: none; }
+  .prog.on { display: block; }
+  .prog > div { height: 100%; width: 0%; background: var(--accent); transition: width .15s; }
+
+  /* Top-edge Metro toast bar */
+  #msg { position: fixed; top: 0; left: 0; right: 0; background: var(--accent); color: var(--on-accent); padding: 12px 20px; font: 600 14px/1.3 inherit; text-align: center; transform: translateY(-100%); transition: transform .18s ease-out; z-index: 99; }
+  #msg.on { transform: translateY(0); }
+
+  @media (max-width: 600px) {
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    nav.pivot button { font-size: 26px; }
+    .row { flex-direction: column; align-items: stretch; }
+  }
 </style>
 </head>
 <body>
+<div id="msg" role="status" aria-live="polite"></div>
 <main>
-  <header><div class="dot"></div><div><h1>Orbit</h1><p id="summary">Connecting...</p></div></header>
-
-  <section>
-    <h2>Wi-Fi</h2>
-    <div id="wifiState"></div>
-    <label for="ssid">Network</label>
-    <div class="row"><select id="ssid"><option value="">Scanning...</option></select></div>
-    <label for="pass">Password</label>
-    <input id="pass" type="password" autocomplete="off">
-    <div class="row"><button id="joinBtn">Join network</button><button class="ghost" id="scanBtn">Scan again</button></div>
-    <p class="note">The watch joins your home network for photos, maps and the assistant. After it joins, reach this page at <b>http://orbit.local</b>.</p>
-  </section>
-
-  <section>
-    <h2>Photos</h2>
-    <input id="files" type="file" accept="image/*" multiple>
-    <p class="note">Photos are cropped to a circle and resized for the watch before upload. They appear in the Photos app, the photo watch face and the always-on screen.</p>
-    <div class="grid" id="photos"></div>
-  </section>
-
-  <section>
-    <h2>Custom watch faces</h2>
-    <p class="note" style="margin-top:0">Build up to six custom faces for the <b>Custom</b> watch face slot. Tap the Custom face on the watch to cycle between them.</p>
-    <div id="faces"></div>
-    <div class="row">
-      <button id="faceAdd" class="sec">Add face</button>
-      <button id="faceSave">Save faces</button>
+  <header>
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <path d="M 32 8 A 24 24 0 1 1 8 32" stroke="currentColor" stroke-width="6" stroke-linecap="butt"/>
+        <polygon points="15,7 22,14 15,21 8,14" fill="var(--accent)"/>
+      </svg>
+      <div>
+        <p class="kicker">ORBIT SETUP</p>
+        <h1 class="wordmark">orbit</h1>
+      </div>
     </div>
+    <button class="theme-btn" id="themeBtn" type="button">Light</button>
+  </header>
+
+  <section class="tiles" aria-label="Watch status">
+    <div class="tile acc"><span class="tk">Battery</span><span class="tv" id="tBatt">--%</span><span class="ts" id="tConn">Connecting</span></div>
+    <div class="tile" id="tWifiBox"><span class="tk">Wi-Fi</span><span class="tv" id="tWifi">--</span><span class="ts" id="tIp">Waiting</span></div>
+    <div class="tile"><span class="tk">Storage</span><span class="tv" id="tFree">--</span><span class="ts">Free space</span></div>
+    <div class="tile"><span class="tk">Firmware</span><span class="tv" id="tVer">--</span><span class="ts">Orbit OS</span></div>
   </section>
 
-  <section>
-    <h2>Keys</h2>
-    <p class="note" style="margin-top:0">Fourteen buttons across two pages. The first of each page sits in the middle. Leave a label empty to hide a button.</p>
-    <div id="macros"></div>
-    <button id="macroSave">Save keys</button>
-  </section>
+  <nav class="pivot" id="pivot" role="tablist">
+    <button class="on" data-tab="device" role="tab">device</button>
+    <button data-tab="photos" role="tab">photos</button>
+    <button data-tab="faces" role="tab">faces</button>
+    <button data-tab="keys" role="tab">keys</button>
+    <button data-tab="connect" role="tab">connect</button>
+    <button data-tab="update" role="tab">update</button>
+  </nav>
 
-  <section>
-    <h2>Assistant</h2>
-    <div id="aiState"></div>
-    <label for="aiKey">OpenAI API key</label>
-    <input id="aiKey" type="password" autocomplete="off" placeholder="sk-...">
-    <div class="row">
-      <div><label for="aiVoice">Voice</label>
-        <select id="aiVoice"><option>marin</option><option>cedar</option><option>alloy</option><option>ash</option><option>coral</option><option>echo</option><option>nova</option><option>sage</option><option>verse</option></select></div>
-      <div><label for="aiChat">Chat model</label><input id="aiChat" placeholder="gpt-6-luna"></div>
+  <!-- DEVICE (WI-FI) -->
+  <div class="pane on" id="pane-device">
+    <div class="block">
+      <h2>WI-FI</h2>
+      <h3>home network</h3>
+      <div id="wifiState"></div>
+      <label for="ssid">Network</label>
+      <select id="ssid"><option value="">Scanning...</option></select>
+      <label for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="off">
+      <div class="actions">
+        <button class="btn" id="joinBtn" type="button">Join network</button>
+        <button class="btn ghost" id="scanBtn" type="button">Scan again</button>
+      </div>
+      <p class="note">The watch joins your home network for photos, maps and the assistant. After it joins, reach this page at <b>http://orbit.local</b>.</p>
     </div>
-    <button id="aiSave">Save assistant</button>
-    <p class="note">The key is stored on the watch and is never shown again. Usage is billed to your OpenAI account.</p>
-  </section>
+  </div>
 
-  <section>
-    <h2>Camera</h2>
-    <div id="camState"></div>
-    <label for="camSsid">Camera Wi-Fi name</label>
-    <input id="camSsid" placeholder="S5-XXXXXX">
-    <label for="camPass">Camera Wi-Fi password</label>
-    <input id="camPass" type="password" autocomplete="off">
-    <button id="camSave">Save camera</button>
-    <p class="note">On the LUMIX: Wi-Fi &gt; Wi-Fi Function &gt; New Connection &gt; Remote Shooting &amp; View &gt; Direct. The camera shows its network name and password. The watch leaves your home Wi-Fi while the Camera app is open.</p>
-  </section>
+  <!-- PHOTOS -->
+  <div class="pane" id="pane-photos">
+    <div class="block">
+      <h2>GALLERY</h2>
+      <h3>watch photos</h3>
+      <input id="files" type="file" accept="image/*" multiple>
+      <p class="note">Photos are centre-cropped to 466&times;466 JPEG before upload. The dashed circle marks the round watch bezel.</p>
+      <div class="grid" id="photos"></div>
+    </div>
+  </div>
 
-  <section>
-    <h2>Maps</h2>
-    <label for="place">Centre (latitude, longitude)</label>
-    <input id="place" placeholder="-33.8568, 151.2153">
-    <button id="tilesBtn">Save this area for offline use</button>
-    <p class="note" id="tilesState">Downloads about 90 map tiles around the point and remembers it for Sun Times. Map data &copy; OpenStreetMap contributors.</p>
-  </section>
+  <!-- CUSTOM FACES -->
+  <div class="pane" id="pane-faces">
+    <div class="block">
+      <h2>PERSONALIZATION</h2>
+      <h3>custom watch faces</h3>
+      <p class="note" style="margin:0 0 14px">Build up to six faces for the <b>Custom</b> slot. Tap the Custom face on the watch to cycle between them.</p>
+      <div id="faces"></div>
+      <div class="actions">
+        <button class="btn ghost" id="faceAdd" type="button">Add face</button>
+        <button class="btn" id="faceSave" type="button">Save faces</button>
+      </div>
+    </div>
+  </div>
 
-  <section>
-    <h2>Update</h2>
-    <input id="fw" type="file" accept=".bin">
-    <button id="fwBtn">Install firmware</button>
-    <p class="note" id="fwState">First press <b>Allow update</b> on the watch (Settings &gt; System), then choose <b>orbit.bin</b>. If the new version fails to start, the watch goes back to this one.</p>
-  </section>
+  <!-- KEYS -->
+  <div class="pane" id="pane-keys">
+    <div class="block">
+      <h2>BLUETOOTH MACRO PAD</h2>
+      <h3>metro keys</h3>
+      <p class="note" style="margin:0 0 14px">Fourteen buttons across two pages. Button 1 and 8 span the wide top tile on each page. Leave a label blank to hide a tile.</p>
+      <div id="macros"></div>
+      <button class="btn" id="macroSave" type="button">Save keys</button>
+    </div>
+  </div>
+
+  <!-- CONNECT (ASSISTANT + CAMERA + MAPS) -->
+  <div class="pane" id="pane-connect">
+    <div class="block">
+      <h2>VOICE ASSISTANT</h2>
+      <h3>openai</h3>
+      <div id="aiState"></div>
+      <label for="aiKey">OpenAI API key</label>
+      <input id="aiKey" type="password" autocomplete="off" placeholder="sk-...">
+      <div class="row">
+        <div>
+          <label for="aiVoice">Voice</label>
+          <select id="aiVoice"><option>marin</option><option>cedar</option><option>alloy</option><option>ash</option><option>coral</option><option>echo</option><option>nova</option><option>sage</option><option>verse</option></select>
+        </div>
+        <div>
+          <label for="aiChat">Chat model</label>
+          <input id="aiChat" placeholder="gpt-6-luna">
+        </div>
+      </div>
+      <button class="btn" id="aiSave" type="button">Save assistant</button>
+      <p class="note">Stored privately on the watch and never displayed again. Usage is billed to your OpenAI account.</p>
+    </div>
+
+    <div class="block">
+      <h2>REMOTE SHUTTER</h2>
+      <h3>lumix camera</h3>
+      <div id="camState"></div>
+      <label for="camSsid">Camera Wi-Fi name</label>
+      <input id="camSsid" placeholder="S5-XXXXXX">
+      <label for="camPass">Camera Wi-Fi password</label>
+      <input id="camPass" type="password" autocomplete="off">
+      <button class="btn" id="camSave" type="button">Save camera</button>
+      <p class="note">On the LUMIX: Wi-Fi &gt; Wi-Fi Function &gt; New Connection &gt; Remote Shooting &amp; View &gt; Direct.</p>
+    </div>
+
+    <div class="block">
+      <h2>OFFLINE MAPS</h2>
+      <h3>map tiles</h3>
+      <label for="place">Centre (latitude, longitude)</label>
+      <input id="place" placeholder="-33.8568, 151.2153">
+      <button class="btn" id="tilesBtn" type="button">Download area</button>
+      <p class="note" id="tilesState">Downloads ~90 map tiles around the point and saves it for Sun Times. Map data &copy; OpenStreetMap contributors.</p>
+    </div>
+  </div>
+
+  <!-- UPDATE -->
+  <div class="pane" id="pane-update">
+    <div class="block">
+      <h2>SYSTEM</h2>
+      <h3>firmware update</h3>
+      <input id="fw" type="file" accept=".bin">
+      <div class="prog" id="fwProg"><div id="fwBar"></div></div>
+      <button class="btn" id="fwBtn" type="button">Install firmware</button>
+      <p class="note" id="fwState">First tap <b>Allow update</b> on the watch (Settings &gt; System), then select <b>orbit.bin</b>. If the new build fails to start, Orbit rolls back automatically.</p>
+    </div>
+  </div>
 </main>
-<div id="msg"></div>
 <script>
 const $ = id => document.getElementById(id);
-const say = t => { const m = $('msg'); m.textContent = t; m.classList.add('on'); clearTimeout(say.t); say.t = setTimeout(() => m.classList.remove('on'), 2400); };
+const ACCENTS = [
+  ['Magenta', '#e6007e', '#ffffff'],
+  ['Orange',  '#fa6800', '#ffffff'],
+  ['Cyan',    '#1ba1e2', '#ffffff'],
+  ['Lime',    '#a4c400', '#000000'],
+  ['Cobalt',  '#0050ef', '#ffffff'],
+  ['Crimson', '#e51400', '#ffffff'],
+  ['Teal',    '#00aba9', '#ffffff'],
+  ['Amber',   '#f0a30a', '#000000'],
+];
+let manualTheme = false;
+
+function applyTheme(light) {
+  document.documentElement.classList.toggle('light', !!light);
+  $('themeBtn').textContent = light ? 'Dark' : 'Light';
+}
+function applyAccent(idx) {
+  const a = ACCENTS[(+idx >= 0 && +idx < ACCENTS.length) ? +idx : 0];
+  document.documentElement.style.setProperty('--accent', a[1]);
+  document.documentElement.style.setProperty('--on-accent', a[2]);
+}
+applyTheme(matchMedia('(prefers-color-scheme: light)').matches);
+$('themeBtn').onclick = () => {
+  manualTheme = true;
+  applyTheme(!document.documentElement.classList.contains('light'));
+};
+
+// Pivot navigation
+$('pivot').querySelectorAll('button').forEach(btn => {
+  btn.onclick = () => {
+    $('pivot').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
+    document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + btn.dataset.tab));
+  };
+});
+
+const say = t => {
+  const m = $('msg');
+  m.textContent = t;
+  m.classList.add('on');
+  clearTimeout(say.t);
+  say.t = setTimeout(() => m.classList.remove('on'), 2600);
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const badge = (text, ok) => `<span class="badge ${ok ? 'ok' : 'bad'}">${esc(text)}</span>`;
+const safeColor = s => /^#[0-9a-fA-F]{6}$/.test(s || '') ? s : '#000000';
+
 let pin = new URLSearchParams(location.search).get('pin') || sessionStorage.getItem('orbit_pin') || '';
 if (pin) {
   sessionStorage.setItem('orbit_pin', pin);
@@ -143,18 +331,26 @@ const apiFetch = (path, opt = {}) => {
 };
 const api = (path, opt) => apiFetch(path, opt).then(r => { if (!r.ok) throw new Error(r.statusText); return r.json(); });
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-const pill = (text, ok) => `<span class="pill ${ok ? 'ok' : 'bad'}">${text}</span>`;
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 async function status() {
   try {
     const s = await api('/api/status');
-    $('summary').textContent = `v${s.version}  ·  battery ${s.battery < 0 ? '--' : s.battery + '%'}  ·  ${(s.storage_free_kb / 1024).toFixed(1)} MB free`;
-    $('wifiState').innerHTML = s.wifi ? pill('Connected to ' + esc(s.ssid) + ' (' + s.ip + ')', true) : pill('Not on a network yet', false);
-    $('aiState').innerHTML = pill(s.has_ai_key ? 'API key saved' : 'No API key yet', s.has_ai_key);
-    $('camState').innerHTML = pill(s.has_camera ? 'Camera: ' + esc(s.camera_ssid) : 'No camera saved', s.has_camera);
+    if (typeof s.accent === 'number') applyAccent(s.accent);
+    if (!manualTheme && typeof s.theme_light === 'boolean') applyTheme(s.theme_light);
+    $('tBatt').textContent = s.battery < 0 ? '--%' : s.battery + '%';
+    $('tConn').textContent = 'Watch online';
+    $('tWifi').textContent = s.wifi ? (s.ssid || 'Online') : 'Offline';
+    $('tIp').textContent = s.wifi ? (s.ip || 'Connected') : 'Setup AP';
+    $('tWifiBox').className = 'tile ' + (s.wifi ? 'ok' : 'bad');
+    $('tFree').textContent = (s.storage_free_kb / 1024).toFixed(1) + ' MB';
+    $('tVer').textContent = 'v' + (s.version || '--');
+    $('wifiState').innerHTML = s.wifi ? badge('Connected: ' + (s.ssid || '') + ' (' + (s.ip || '') + ')', true) : badge('Not on a home network yet', false);
+    $('aiState').innerHTML = badge(s.has_ai_key ? 'API key saved' : 'No API key yet', s.has_ai_key);
+    $('camState').innerHTML = badge(s.has_camera ? 'Camera: ' + (s.camera_ssid || '') : 'No camera saved', s.has_camera);
     if (s.tiles_total) $('tilesState').textContent = `Saved ${s.tiles_done} of ${s.tiles_total} tiles`;
-  } catch (e) { $('summary').textContent = 'Watch not reachable'; }
+  } catch (e) {
+    $('tConn').textContent = 'Not reachable';
+  }
 }
 
 async function scan() {
@@ -169,23 +365,29 @@ async function scan() {
 $('scanBtn').onclick = scan;
 $('joinBtn').onclick = async () => {
   if (!$('ssid').value) return say('Pick a network first');
-  await post('/api/wifi', { ssid: $('ssid').value, pass: $('pass').value });
-  say('Saved. The watch is joining now.');
-  setTimeout(status, 6000);
+  try {
+    await post('/api/wifi', { ssid: $('ssid').value, pass: $('pass').value });
+    say('Saved. The watch is joining now.');
+    setTimeout(status, 6000);
+  } catch (e) { say('Could not save Wi-Fi'); }
 };
 
-// ---- photos: crop to a centred square, resize to the panel, upload as JPEG
+// ---- photos
 async function photos() {
   const list = await api('/api/photos');
-  $('photos').innerHTML = list.map(n => `<div class="ph"><img data-n="${esc(n)}" alt=""><button data-n="${esc(n)}">Remove</button></div>`).join('');
+  $('photos').innerHTML = list.map(n => `<div class="ph"><img data-n="${esc(n)}" alt=""><button type="button" data-n="${esc(n)}">Remove</button></div>`).join('');
   $('photos').querySelectorAll('img').forEach(async img => {
-    const r = await apiFetch('/photos/' + img.dataset.n);
+    const r = await apiFetch('/photos/' + encodeURIComponent(img.dataset.n));
     if (!r.ok) return;
-    /* the picture is decoded once it loads, so the blob can be released */
     img.onload = () => URL.revokeObjectURL(img.src);
     img.src = URL.createObjectURL(await r.blob());
   });
-  $('photos').querySelectorAll('button').forEach(b => b.onclick = async () => { await api('/api/photos?name=' + b.dataset.n, { method: 'DELETE' }); photos(); });
+  $('photos').querySelectorAll('button').forEach(b => b.onclick = async () => {
+    try {
+      await api('/api/photos?name=' + encodeURIComponent(b.dataset.n), { method: 'DELETE' });
+      photos(); status();
+    } catch (e) { say('Could not remove photo'); }
+  });
 }
 $('files').onchange = async e => {
   for (const file of e.target.files) {
@@ -219,9 +421,13 @@ function macroRow(m, i) {
   const keyOpts = KEYS.map(k => `<option value="${k[1]}" ${k[1] == m.key ? 'selected' : ''}>${k[0]}</option>`).join('');
   const mediaOpts = MEDIA.map(k => `<option value="${k[1]}" ${k[1] == m.usage ? 'selected' : ''}>${k[0]}</option>`).join('');
   const mods = MODS.map(k => `<label><input type="checkbox" data-mod="${k[1]}" ${m.mods & k[1] ? 'checked' : ''}>${k[0]}</label>`).join('');
-  return `<div class="macro" data-i="${i}">
-    <div class="row"><input data-f="label" maxlength="11" placeholder="Button ${i + 1}" value="${esc(m.label)}">
-      <select data-f="type"><option value="0" ${m.type == 0 ? 'selected' : ''}>Shortcut</option><option value="1" ${m.type == 1 ? 'selected' : ''}>Type text</option><option value="2" ${m.type == 2 ? 'selected' : ''}>Media key</option></select></div>
+  const page = i < 7 ? 1 : 2, slot = (i % 7) + 1;
+  return `<div class="item macro" data-i="${i}">
+    <div class="item-head"><span>Page ${page} &middot; Tile ${slot}${slot === 1 ? ' (Wide)' : ''}</span></div>
+    <div class="row">
+      <input data-f="label" maxlength="11" placeholder="Button ${i + 1}" value="${esc(m.label)}">
+      <select data-f="type"><option value="0" ${m.type == 0 ? 'selected' : ''}>Shortcut</option><option value="1" ${m.type == 1 ? 'selected' : ''}>Type text</option><option value="2" ${m.type == 2 ? 'selected' : ''}>Media key</option></select>
+    </div>
     <div data-show="0"><div class="mods">${mods}</div><label>Key</label><select data-f="key">${keyOpts}</select></div>
     <div data-show="1"><label>Text to type</label><input data-f="text" maxlength="47" value="${esc(m.text)}"></div>
     <div data-show="2"><label>Media key</label><select data-f="usage">${mediaOpts}</select></div></div>`;
@@ -236,37 +442,54 @@ async function macros() {
   $('macros').querySelectorAll('.macro').forEach(r => { macroShow(r); r.querySelector('[data-f=type]').onchange = () => macroShow(r); });
 }
 $('macroSave').onclick = async () => {
-  const list = [...$('macros').querySelectorAll('.macro')].map(r => {
-    const f = n => r.querySelector(`[data-f=${n}]`).value;
-    let mods = 0; r.querySelectorAll('[data-mod]').forEach(c => { if (c.checked) mods |= +c.dataset.mod; });
-    return { label: f('label'), type: +f('type'), mods, key: +f('key'), usage: +f('usage'), text: f('text') };
-  });
-  await post('/api/macros', list);
-  say('Keys saved');
+  try {
+    const list = [...$('macros').querySelectorAll('.macro')].map(r => {
+      const f = n => r.querySelector(`[data-f=${n}]`).value;
+      let mods = 0; r.querySelectorAll('[data-mod]').forEach(c => { if (c.checked) mods |= +c.dataset.mod; });
+      return { label: f('label'), type: +f('type'), mods, key: +f('key'), usage: +f('usage'), text: f('text') };
+    });
+    await post('/api/macros', list);
+    say('Keys saved');
+  } catch (e) { say('Could not save keys'); }
 };
 
-// ---- secrets
+// ---- secrets & maps
 $('aiSave').onclick = async () => {
-  const body = { ai_voice: $('aiVoice').value };
-  if ($('aiKey').value) body.ai_key = $('aiKey').value.trim();
-  if ($('aiChat').value) body.ai_chat = $('aiChat').value.trim();
-  await post('/api/secrets', body); $('aiKey').value = ''; say('Assistant saved'); status();
+  try {
+    const body = { ai_voice: $('aiVoice').value };
+    if ($('aiKey').value) body.ai_key = $('aiKey').value.trim();
+    if ($('aiChat').value) body.ai_chat = $('aiChat').value.trim();
+    await post('/api/secrets', body);
+    $('aiKey').value = '';
+    say('Assistant saved');
+    status();
+  } catch (e) { say('Could not save assistant'); }
 };
 $('camSave').onclick = async () => {
   if (!$('camSsid').value) return say('Enter the camera network name');
-  await post('/api/secrets', { cam_ssid: $('camSsid').value.trim(), cam_pass: $('camPass').value });
-  $('camPass').value = ''; say('Camera saved'); status();
+  try {
+    await post('/api/secrets', { cam_ssid: $('camSsid').value.trim(), cam_pass: $('camPass').value });
+    $('camPass').value = '';
+    say('Camera saved');
+    status();
+  } catch (e) { say('Could not save camera'); }
 };
 $('tilesBtn').onclick = async () => {
   const p = $('place').value.split(',').map(Number);
   if (p.length != 2 || p.some(isNaN)) return say('Enter latitude, longitude');
-  try { const r = await post('/api/tiles', { lat: p[0], lon: p[1] }); say(`Downloading ${r.queued} tiles`); } catch (e) { say('The watch needs Wi-Fi first'); }
+  try {
+    const r = await post('/api/tiles', { lat: p[0], lon: p[1] });
+    say(`Downloading ${r.queued} tiles`);
+  } catch (e) { say('The watch needs Wi-Fi first'); }
 };
 
+// ---- firmware update
 $('fwBtn').onclick = () => {
   const file = $('fw').files[0];
   if (!file) return say('Choose orbit.bin first');
   $('fwBtn').disabled = true;
+  $('fwProg').classList.add('on');
+  $('fwBar').style.width = '0%';
   $('fwState').textContent = 'Uploading 0%. Keep this page open...';
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/update');
@@ -275,11 +498,13 @@ $('fwBtn').onclick = () => {
   xhr.upload.onprogress = e => {
     if (e.lengthComputable) {
       const pct = Math.min(99, Math.round(e.loaded * 100 / e.total));
+      $('fwBar').style.width = pct + '%';
       $('fwState').textContent = `Uploading ${pct}%. Keep this page open...`;
     }
   };
   xhr.onload = () => {
     if (xhr.status >= 200 && xhr.status < 300) {
+      $('fwBar').style.width = '100%';
       $('fwState').textContent = 'Installed. The watch is restarting.';
     } else {
       $('fwState').textContent = 'Not installed: ' + (xhr.responseText || xhr.statusText);
@@ -295,24 +520,27 @@ $('fwBtn').onclick = () => {
 
 // ---- custom watch faces
 const FSTYLES = ['Digital', 'Compact', 'Analog', 'Minimal'];
-const FACCENTS = ['Sky', 'Mint', 'Rose', 'Violet', 'Peach', 'Sun'];
 let faceList = [];
 
 function faceRow(f, i) {
   const styles = FSTYLES.map((s, k) => `<option value="${k}" ${f.style == k ? 'selected' : ''}>${s}</option>`).join('');
-  const accs = FACCENTS.map((a, k) => `<option value="${k}" ${f.accent == k ? 'selected' : ''}>${a}</option>`).join('');
-  return `<div class="macro" data-fi="${i}">
-    <div class="row"><input data-ff="name" maxlength="15" placeholder="Face ${i + 1}" value="${esc(f.name || '')}">
-      <select data-ff="style">${styles}</select></div>
+  const accs = ACCENTS.map((a, k) => `<option value="${k}" ${f.accent == k ? 'selected' : ''}>${a[0]}</option>`).join('');
+  return `<div class="item" data-fi="${i}">
+    <div class="item-head"><span>Custom face ${i + 1}</span>
+      ${faceList.length > 1 ? `<button type="button" class="btn danger" data-fdel="${i}" style="margin:0;padding:4px 10px;font-size:11px">Remove</button>` : ''}
+    </div>
+    <div class="row">
+      <div><label>Name</label><input data-ff="name" maxlength="15" placeholder="Face ${i + 1}" value="${esc(f.name || '')}"></div>
+      <div><label>Layout</label><select data-ff="style">${styles}</select></div>
+    </div>
     <div class="row">
       <div><label>Accent</label><select data-ff="accent">${accs}</select></div>
-      <div><label>Background</label><input data-ff="bg" type="color" value="${esc(f.bg || '#000000')}" style="height:40px;padding:2px"></div>
-      <div><label>Photo # (0=colour)</label><input data-ff="photo_idx" type="number" min="0" max="60" value="${f.photo_idx || 0}"></div>
+      <div><label>Background</label><input data-ff="bg" type="color" value="${safeColor(f.bg)}"></div>
+      <div><label>Photo # (0=colour)</label><input data-ff="photo_idx" type="number" min="0" max="60" value="${Number(f.photo_idx) || 0}"></div>
     </div>
     <div class="mods">
-      <label><input type="checkbox" data-ff="show_date" ${f.show_date ? 'checked' : ''}>Date</label>
-      <label><input type="checkbox" data-ff="show_comps" ${f.show_comps ? 'checked' : ''}>Rings</label>
-      ${faceList.length > 1 ? `<button type="button" class="sec" data-fdel="${i}" style="width:auto;padding:4px 10px;margin:0">Remove</button>` : ''}
+      <label><input type="checkbox" data-ff="show_date" ${f.show_date ? 'checked' : ''}>Show date</label>
+      <label><input type="checkbox" data-ff="show_comps" ${f.show_comps ? 'checked' : ''}>Show stats</label>
     </div></div>`;
 }
 function renderFaces() {
@@ -325,7 +553,7 @@ function readFaces() {
     name: r.querySelector('[data-ff=name]').value.trim() || 'Custom',
     style: +r.querySelector('[data-ff=style]').value,
     accent: +r.querySelector('[data-ff=accent]').value,
-    bg: r.querySelector('[data-ff=bg]').value || '#000000',
+    bg: safeColor(r.querySelector('[data-ff=bg]').value),
     photo_idx: +r.querySelector('[data-ff=photo_idx]').value || 0,
     show_date: r.querySelector('[data-ff=show_date]').checked,
     show_comps: r.querySelector('[data-ff=show_comps]').checked,
@@ -338,16 +566,17 @@ async function faces() {
 $('faceAdd').onclick = () => {
   faceList = readFaces();
   if (faceList.length >= 6) return;
-  faceList.push({ name: 'Face ' + (faceList.length + 1), style: 0, accent: faceList.length % 6, bg: '#000000', photo_idx: 0, show_date: true, show_comps: true });
+  faceList.push({ name: 'Face ' + (faceList.length + 1), style: 0, accent: faceList.length % ACCENTS.length, bg: '#000000', photo_idx: 0, show_date: true, show_comps: true });
   renderFaces();
 };
 $('faceSave').onclick = async () => {
-  faceList = readFaces();
-  await post('/api/faces', faceList);
-  say('Custom faces saved');
+  try {
+    faceList = readFaces();
+    await post('/api/faces', faceList);
+    say('Custom faces saved');
+  } catch (e) { say('Could not save faces'); }
 };
 
-// The browser knows the right time and time zone, so hand both to the watch.
 post('/api/time', { epoch: Math.floor(Date.now() / 1000), tz: -new Date().getTimezoneOffset() }).catch(() => {});
 status(); scan(); photos().catch(() => {}); faces().catch(() => {}); macros().catch(() => {});
 setInterval(status, 5000);

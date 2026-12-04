@@ -173,13 +173,14 @@ static void day_apply(void *arg)
 
 static void day_message(cJSON *msg)
 {
+    int year = 0, month = 0, day = 0;
+    if (sscanf(json_str(msg, "date"), "%d-%d-%d", &year, &month, &day) != 3) return;
+    if (year < 2000 || year > 2199 || month < 1 || month > 12 || day < 1 || day > 31) return;
+    int i = (int)json_num(msg, "i", 0), n = (int)json_num(msg, "n", 0);
+    if (n < 0 || n > DAY_MAX || (n > 0 && (i < 0 || i >= n))) return;
     day_msg_t *m = calloc(1, sizeof(*m));
     if (!m) return;
-    if (sscanf(json_str(msg, "date"), "%d-%d-%d", &m->year, &m->month, &m->day) != 3) {
-        free(m);
-        return;
-    }
-    m->i = (int)json_num(msg, "i", 0), m->n = (int)json_num(msg, "n", 0);
+    m->year = year, m->month = month, m->day = day, m->i = i, m->n = n;
     item_read(msg, &m->item);
     if (!ui_post(day_apply, m)) free(m);
 }
@@ -282,10 +283,10 @@ static void cfg_send(void)
     char line[384];
     snprintf(line, sizeof(line),
              "{\"t\":\"cfg\",\"brightness\":%d,\"dnd\":%s,\"h24\":%s,\"raise\":%s,\"sound\":%s,\"aod\":%d,\"timeout\":%d,"
-             "\"goal\":%d,\"face\":%d,\"accent\":%d,\"compL\":%d,\"compR\":%d,\"grid\":%s,\"faces\":%s,\"styles\":%s}",
+             "\"goal\":%d,\"face\":%d,\"accent\":%d,\"compL\":%d,\"compR\":%d,\"grid\":%s,\"light\":%s,\"faces\":%s,\"styles\":%s}",
              CFG.brightness, CFG.dnd ? "true" : "false", CFG.clock_24h ? "true" : "false", CFG.raise_to_wake ? "true" : "false",
              CFG.sound ? "true" : "false", CFG.aod_mode, CFG.timeout_s, CFG.step_goal, CFG.face, CFG.accent, CFG.comp_left,
-             CFG.comp_right, CFG.grid_launcher ? "true" : "false", faces, styles);
+             CFG.comp_right, CFG.grid_launcher ? "true" : "false", CFG.theme_light ? "true" : "false", faces, styles);
     if (strcmp(line, cfg_sent) == 0) return; /* some other setting changed */
     strlcpy(cfg_sent, line, sizeof(cfg_sent));
     gb_send(line);
@@ -381,6 +382,7 @@ static void cfg_apply(void *arg)
     else if (strcmp(k, "compL") == 0) CFG.comp_left = (uint8_t)within(v, 0, COMP_COUNT - 1);
     else if (strcmp(k, "compR") == 0) CFG.comp_right = (uint8_t)within(v, 0, COMP_COUNT - 1);
     else if (strcmp(k, "grid") == 0) CFG.grid_launcher = v != 0;
+    else if (strcmp(k, "light") == 0) CFG.theme_light = v != 0;
     else if (strcmp(k, "faces") == 0) {
         uint8_t seen = 0, packed[FACE_COUNT];
         int count = 0;
@@ -428,7 +430,9 @@ static void cfg_message(cJSON *msg)
             strlcpy(m->key, v->string, sizeof(m->key));
             cJSON *item;
             cJSON_ArrayForEach(item, v) {
-                if (m->arr_len < FACE_COUNT && cJSON_IsNumber(item)) m->arr[m->arr_len++] = (uint8_t)item->valueint;
+                if (m->arr_len < FACE_COUNT && cJSON_IsNumber(item) && item->valueint >= 0 && item->valueint <= 255) {
+                    m->arr[m->arr_len++] = (uint8_t)item->valueint;
+                }
             }
             if (!ui_post(cfg_apply, m)) free(m);
         } else if (cJSON_IsBool(v) || cJSON_IsNumber(v)) {

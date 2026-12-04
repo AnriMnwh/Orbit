@@ -210,7 +210,7 @@ data class WatchConfig(
     val sound: Boolean = true,
     /** 0 off, 1 clock, 2 photos. */
     val alwaysOn: Int = 0,
-    val timeoutSeconds: Int = 15,
+    val timeoutSeconds: Int = 12,
     val stepGoal: Int = 8000,
     /** Index into [FACES]. */
     val face: Int = 0,
@@ -218,14 +218,15 @@ data class WatchConfig(
     val accent: Int = 0,
     val compLeft: Int = 0,
     val compRight: Int = 1,
-    val faces: List<Int> = listOf(0, 1, 2, 3),
-    val styles: List<Int> = listOf(0, 0, 0, 0),
+    val faces: List<Int> = listOf(0, 1, 2, 3, 4, 5),
+    val styles: List<Int> = listOf(0, 0, 0, 0, 0, 0),
     val gridLauncher: Boolean = false,
+    val themeLight: Boolean = false,
 ) {
     /** The watch may send every setting or only the ones that changed. */
     fun merge(json: JSONObject) = copy(
         face = json.optInt("face", face),
-        accent = json.optInt("accent", accent),
+        accent = json.optInt("accent", accent).coerceIn(0, ACCENTS.lastIndex),
         brightness = json.optInt("brightness", brightness),
         doNotDisturb = json.optBoolean("dnd", doNotDisturb),
         clock24 = json.optBoolean("h24", clock24),
@@ -237,6 +238,7 @@ data class WatchConfig(
         compLeft = json.optInt("compL", compLeft),
         compRight = json.optInt("compR", compRight),
         gridLauncher = json.optBoolean("grid", gridLauncher),
+        themeLight = json.optBoolean("light", themeLight),
         faces = json.optJSONArray("faces")?.let { arr ->
             (0 until arr.length()).map { arr.optInt(it) }.distinct().filter { it in FACES.indices }.ifEmpty { faces }
         } ?: faces,
@@ -250,16 +252,22 @@ data class WatchConfig(
         val COMPLICATIONS = listOf("Battery", "Steps", "Weather", "Day", "Pet", "Agenda", "None")
         /** Faces without variants (Minimal, Custom) fall back to a single "Default" style. */
         val FACE_STYLES = listOf(
-            listOf("Stacked", "Compact", "Minimal"),
-            listOf("Classic", "Minimal", "Sport"),
+            listOf("Lock", "Stacked", "Pure"),
+            listOf("Metro", "Minimal", "Accent"),
             listOf("Agenda", "Weather", "Pet"),
             listOf("Bottom", "Top", "Corner"),
         )
 
-        /** The watch's accent colours, as names and 0xRRGGBB. */
+        /** The watch's eight classic Metro accent colours, as names and 0xRRGGBB. */
         val ACCENTS = listOf(
-            "Sky" to 0xA8C7FA, "Mint" to 0xA8DAB5, "Rose" to 0xFFB1C8,
-            "Violet" to 0xD0BCFF, "Peach" to 0xFFB68C, "Sun" to 0xFDD663,
+            "Magenta" to 0xE6007E,
+            "Orange" to 0xFA6800,
+            "Cyan" to 0x1BA1E2,
+            "Lime" to 0xA4C400,
+            "Cobalt" to 0x0050EF,
+            "Crimson" to 0xE51400,
+            "Teal" to 0x00ABA9,
+            "Amber" to 0xF0A30A,
         )
     }
 }

@@ -18,9 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,17 +29,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.time.format.TextStyle
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.time.format.TextStyle
 
 internal const val OLD_SOFTWARE = "This needs newer software on the watch. It will switch on by itself once the watch has it."
 
@@ -60,80 +58,222 @@ fun statusLine(watch: WatchState): String = when {
 fun HomeTab(watch: WatchState, access: Access, settings: Settings, request: (Array<String>) -> Unit, say: (String) -> Unit) {
     val context = LocalContext.current
     var problem by remember { mutableStateOf("") }
-    // The system's own sheet lists nearby watches; the result arrives in pair()'s callback.
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { }
 
-    Column(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    // Hero watch status band with flat Metro Orbit mark
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // The mark is the watch: its body circles while the app looks for it and settles when it is found.
-        OrbitMark(searching = watch.address != null && !watch.connected, Modifier.size(156.dp))
-        Text(
-            when {
-                watch.address == null -> "Pair your Orbit"
-                watch.connected -> "Connected"
-                else -> "Looking for your watch"
-            },
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            when {
-                watch.address == null -> "Keep the watch close, awake and on its clock face."
-                watch.connected -> watch.firmware.ifEmpty { "Orbit" }
-                else -> "It connects by itself when it is in range."
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (watch.connected && watch.battery >= 0) {
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LinearProgressIndicator(
-                    progress = { watch.battery / 100f },
-                    modifier = Modifier.width(140.dp).height(8.dp),
-                    color = if (watch.battery < 15 && !watch.charging) Brand.Bad else MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant,
-                    drawStopIndicator = {},
+        OrbitMark(searching = watch.address != null && !watch.connected, Modifier.size(92.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                when {
+                    watch.address == null -> "pair your orbit"
+                    watch.connected -> "connected"
+                    else -> "looking for watch"
+                },
+                style = MaterialTheme.typography.headlineMedium,
+            )
+            Text(
+                when {
+                    watch.address == null -> "Keep your watch awake and nearby."
+                    watch.connected -> watch.firmware.ifEmpty { "Orbit OS" }
+                    else -> "Connects automatically in range."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (watch.address == null) {
+                MetroButton(
+                    text = "Pair watch",
+                    primary = true,
+                    enabled = access.bluetooth,
+                    onClick = {
+                        problem = ""
+                        pair(
+                            context,
+                            show = { chooser.launch(IntentSenderRequest.Builder(it).build()) },
+                            paired = { address ->
+                                settings.watchAddress = address
+                                Hub.state.update { it.copy(address = address) }
+                                LinkService.start(context, quick = true)
+                            },
+                            failed = { problem = it },
+                        )
+                    },
                 )
-                Text(
-                    if (watch.charging) "${watch.battery}%, charging" else "${watch.battery}%",
-                    style = MaterialTheme.typography.labelLarge,
+            } else {
+                MetroButton(
+                    text = "Find my watch",
+                    primary = false,
+                    enabled = watch.connected,
+                    onClick = {
+                        Hub.service?.findWatch()
+                        say("Asked your watch to ring.")
+                    },
                 )
             }
         }
-        if (problem.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text(problem, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-        }
-        Spacer(Modifier.height(20.dp))
-        if (watch.address == null) {
-            Button(
-                enabled = access.bluetooth,
-                onClick = {
-                    problem = ""
-                    pair(
-                        context,
-                        show = { chooser.launch(IntentSenderRequest.Builder(it).build()) },
-                        paired = { address ->
-                            settings.watchAddress = address
-                            Hub.state.update { it.copy(address = address) }
-                            LinkService.start(context, quick = true)
+    }
+
+    if (problem.isNotEmpty()) {
+        Text(
+            problem,
+            Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+
+    // WP8 / W10M Live Tile Mosaic (tight 6 dp gutters, 24 dp outer screen margins)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // Row 1: Battery (accent tile) + Today's Steps (surface tile)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val lowBatt = watch.connected && watch.battery in 0..14 && !watch.charging
+            val battBg = if (lowBatt) Brand.Bad else MaterialTheme.colorScheme.primary
+            val battFg = if (lowBatt) Color.White else MaterialTheme.colorScheme.onPrimary
+            Column(
+                Modifier
+                    .weight(1f)
+                    .height(126.dp)
+                    .background(battBg, RectangleShape)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    if (watch.connected && watch.battery >= 0) "${watch.battery}%" else "--%",
+                    fontFamily = Selawik,
+                    fontWeight = FontWeight.Light,
+                    fontSize = 40.sp,
+                    lineHeight = 42.sp,
+                    color = battFg,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (watch.connected && watch.battery >= 0) {
+                        LinearProgressIndicator(
+                            progress = { watch.battery / 100f },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                            color = battFg,
+                            trackColor = battFg.copy(alpha = 0.28f),
+                            strokeCap = StrokeCap.Butt,
+                            drawStopIndicator = {},
+                        )
+                    }
+                    Text(
+                        when {
+                            !watch.connected -> "BATTERY"
+                            watch.charging -> "CHARGING"
+                            else -> "BATTERY"
                         },
-                        failed = { problem = it },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = battFg.copy(alpha = 0.85f),
                     )
-                },
-            ) { Text("Pair watch") }
-        } else {
-            FilledTonalButton(
-                enabled = watch.connected,
-                onClick = {
-                    Hub.service?.findWatch()
-                    say("Asked your watch to ring.")
-                },
-            ) { Text("Find my watch") }
+                }
+            }
+
+            val todaySteps = watch.steps.lastOrNull()?.second ?: 0
+            val goal = watch.config?.stepGoal ?: 8000
+            Column(
+                Modifier
+                    .weight(1f)
+                    .height(126.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainer, RectangleShape)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        "%,d".format(todaySteps),
+                        fontFamily = Selawik,
+                        fontWeight = FontWeight.Light,
+                        fontSize = 36.sp,
+                        lineHeight = 38.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "of %,d".format(goal),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { (todaySteps.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant,
+                        strokeCap = StrokeCap.Butt,
+                        drawStopIndicator = {},
+                    )
+                    Text(
+                        "STEPS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // Wide Now Playing Live Tile (when media is active)
+        if (watch.track.isNotEmpty()) {
+            val artBitmap = remember(watch.art) { watch.art?.asImageBitmap() }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainer, RectangleShape),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(4.dp).height(84.dp).background(MaterialTheme.colorScheme.primary))
+                Row(
+                    Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    artBitmap?.let {
+                        Image(it, contentDescription = null, Modifier.size(56.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "NOW PLAYING",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            watch.track,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            watch.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 2: Weather + Next Event Live Tiles
+        if (watch.weather.isNotEmpty() || watch.nextEvent.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (watch.weather.isNotEmpty()) {
+                    InfoTile("WEATHER", watch.weather, Modifier.weight(1f))
+                }
+                if (watch.nextEvent.isNotEmpty()) {
+                    InfoTile("UP NEXT", watch.nextEvent, Modifier.weight(1f))
+                }
+            }
         }
     }
 
@@ -150,27 +290,8 @@ fun HomeTab(watch: WatchState, access: Access, settings: Settings, request: (Arr
         }
     }
 
-    if (watch.track.isNotEmpty()) {
-        Section("Now playing")
-        Group {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                watch.art?.let {
-                    Image(it.asImageBitmap(), contentDescription = null, Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)))
-                    Spacer(Modifier.size(16.dp))
-                }
-                Column {
-                    Text(watch.track, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(watch.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-
-    Section("Today")
+    Section("Activity")
     Group {
-        if (watch.weather.isNotEmpty()) Fact("Weather", watch.weather)
-        if (watch.nextEvent.isNotEmpty()) Fact("Next", watch.nextEvent)
-        Fact("Steps", "%,d".format(watch.steps.lastOrNull()?.second ?: 0) + (watch.config?.let { " of %,d".format(it.stepGoal) } ?: ""))
         StepChart(watch)
         if (watch.steps.all { it.second == 0 }) Note("Your step history builds up here as the watch reports it.")
     }
@@ -182,19 +303,35 @@ fun HomeTab(watch: WatchState, access: Access, settings: Settings, request: (Arr
 }
 
 @Composable
-private fun Fact(label: String, value: String) {
-    Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(label, Modifier.width(76.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, Modifier.weight(1f))
+private fun InfoTile(kicker: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .height(92.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer, RectangleShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            kicker,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
-/** Seven bars, today on the right, scaled to the goal or the best day, whichever is larger. */
+/** Seven razor-sharp 0 dp Metro bars, today on the right. */
 @Composable
 private fun StepChart(watch: WatchState) {
     val top = maxOf(watch.steps.maxOfOrNull { it.second } ?: 0, watch.config?.stepGoal ?: 0, 1)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
@@ -203,15 +340,15 @@ private fun StepChart(watch: WatchState) {
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height((6 + 66 * steps / top).dp)
+                        .height((4 + 68 * steps / top).dp)
                         .background(
                             if (steps > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            RoundedCornerShape(8.dp),
+                            RectangleShape,
                         ),
                 )
                 Text(
                     day.dayOfWeek.getDisplayName(TextStyle.NARROW, LocalConfiguration.current.locales[0]),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

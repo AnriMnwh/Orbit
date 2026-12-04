@@ -128,6 +128,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("accent", 0)
         set(value) = prefs.edit { putInt("accent", value) }
 
+    /** Phone app theme preference: 0 = follow system, 1 = dark, 2 = light. */
+    var themeMode: Int
+        get() = prefs.getInt("theme_mode", 0)
+        set(value) = prefs.edit { putInt("theme_mode", value) }
+
     /** Steps per day as the watch has reported them (see StepLog). */
     var stepLog: String?
         get() = prefs.getString("step_log", null)
@@ -145,12 +150,15 @@ private object Secrets {
 
     @Volatile private var cached: SecretKey? = null
 
-    private fun key(): SecretKey = cached ?: load().also { cached = it }
+    private fun key(): SecretKey = cached ?: synchronized(this) {
+        cached ?: load().also { cached = it }
+    }
 
     private fun load(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .build()

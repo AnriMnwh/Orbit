@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -24,8 +24,8 @@ fun AlertsTab(watch: WatchState, access: Access, settings: Settings) {
     val apps = remember { settings.seenApps().toList().sortedBy { it.second.lowercase() } }
 
     Heading("Alerts", "Choose what reaches your wrist")
-    if (!access.notifications) Note("Notification access is off, so nothing is being sent. Turn it on from the Watch tab.", Modifier.padding(horizontal = 4.dp))
-    Spacer(Modifier.height(8.dp))
+    if (!access.notifications) Note("Notification access is off, so nothing is being sent. Turn it on from the Watch tab.", Modifier.padding(horizontal = 8.dp))
+    Spacer(Modifier.height(4.dp))
     Group {
         SwitchLine(
             "Quiet while I'm using the phone",
@@ -59,7 +59,7 @@ private fun QuickReplies(watch: WatchState, settings: Settings) {
 
     Note("Up to five short answers you can send from the watch with one tap.")
     if (watch.connected && "replies" !in watch.caps) Note("For now the watch uses its built-in replies. $OLD_SOFTWARE")
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (i in 0 until 5) {
             OutlinedTextField(
                 value = replies[i],
@@ -68,17 +68,20 @@ private fun QuickReplies(watch: WatchState, settings: Settings) {
                     saved = false
                 },
                 modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape,
                 singleLine = true,
                 label = { Text("Reply ${i + 1}") },
             )
         }
-        Button(
+        MetroButton(
+            text = if (saved) "Saved" else "Save replies",
+            primary = true,
             enabled = !saved,
             onClick = {
                 settings.quickReplies = replies.filter { it.isNotBlank() }
                 saved = true
                 Hub.service?.settingsChanged()
             },
-        ) { Text(if (saved) "Saved" else "Save replies") }
+        )
     }
 }

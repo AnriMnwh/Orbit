@@ -161,7 +161,19 @@ class DailyRelay(
             connection.connectTimeout = 15_000
             connection.readTimeout = 15_000
             if (connection.responseCode != 200) null
-            else Weather.parse(connection.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8))
+            else connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > 128 * 1024) return@use null
+                    out.write(buf, 0, n)
+                }
+                Weather.parse(out.toByteArray().toString(Charsets.UTF_8))
+            }
         } catch (e: Exception) {
             Log.i(TAG, "weather: $e")
             null

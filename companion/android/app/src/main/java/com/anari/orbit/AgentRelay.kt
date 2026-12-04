@@ -76,7 +76,7 @@ class AgentRelay(
             "tools" -> tools = json.optJSONArray("tools")
             "start" -> {
                 cancel()
-                rate = json.optInt("rate", 16000)
+                rate = json.optInt("rate", 16000).coerceIn(8000, 48000)
                 question = PcmBuffer(MAX_SECONDS * rate)
                 if (json.optString("codec", "ima") == "ima") incoming.open(Link.KIND_MIC) else say("error", "text", "This app is too old for the watch")
                 status("Listening")

@@ -15,6 +15,13 @@
 #define PHOTO_DIR DATA_DIR "/photos"
 #define TILE_DIR DATA_DIR "/tiles"
 
+/* Wipes sensitive memory in a way the compiler cannot optimise away. */
+static inline void secure_zero(void *ptr, size_t len)
+{
+    volatile uint8_t *p = (volatile uint8_t *)ptr;
+    while (len--) *p++ = 0;
+}
+
 /* Runs fn(arg) on the LVGL thread. Every other task must go through this
  * before touching `S`, `CFG` or any LVGL object. Returns false when the UI
  * could not take the call: fn never runs, so the caller still owns arg. */

@@ -182,11 +182,13 @@ class MessagesTest {
 
     @Test
     fun `watch faces and accents merge like the rest`() {
-        val config = WatchConfig().merge(JSONObject("""{"brightness":70,"face":2,"accent":2}"""))
+        val config = WatchConfig().merge(JSONObject("""{"brightness":70,"face":2,"accent":2,"light":true}"""))
         assertEquals("Modular", WatchConfig.FACES[config.face])
-        assertEquals("Rose", WatchConfig.ACCENTS[config.accent].first)
+        assertEquals("Cyan", WatchConfig.ACCENTS[config.accent].first)
+        assertTrue(config.themeLight)
         assertEquals(2, config.merge(JSONObject("""{"dnd":true}""")).face)
-        assertEquals(6, WatchConfig.ACCENTS.size)
+        assertEquals(8, WatchConfig.ACCENTS.size)
+        assertEquals(6, config.faces.size)
     }
 
     @Test

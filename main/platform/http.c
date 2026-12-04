@@ -9,6 +9,15 @@
 #include "esp_http_client.h"
 
 #include "http.h"
+#include "platform.h"
+
+static bool has_ctl(const char *s)
+{
+    for (; s && *s; s++) {
+        if ((unsigned char)*s < 0x20 || (unsigned char)*s == 0x7F) return true;
+    }
+    return false;
+}
 
 static esp_err_t on_data(esp_http_client_event_t *e)
 {
@@ -17,7 +26,7 @@ static esp_err_t on_data(esp_http_client_event_t *e)
     size_t need = r->len + (size_t)e->data_len + 1;
     if (need > r->max) {
         r->overflow = true;
-        return ESP_OK;
+        return ESP_FAIL;
     }
     if (need > r->cap) {
         size_t cap = r->cap ? r->cap * 2 : 4096;
@@ -26,7 +35,7 @@ static esp_err_t on_data(esp_http_client_event_t *e)
         char *grown = heap_caps_realloc(r->data, cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!grown) {
             r->overflow = true;
-            return ESP_OK;
+            return ESP_FAIL;
         }
         r->data = grown, r->cap = cap;
     }
@@ -55,14 +64,15 @@ int http_request(const http_request_t *q, http_reply_t *reply)
     if (strncmp(q->url, "https://", 8) == 0) cfg.crt_bundle_attach = esp_crt_bundle_attach;
 
     char auth[8 + 200]; /* "Bearer " plus the longest key the setup page accepts */
-    if (q->bearer && strlen(q->bearer) + 8 > sizeof(auth)) return -1;
+    if (q->bearer && (strlen(q->bearer) + 8 > sizeof(auth) || has_ctl(q->bearer))) return -1;
+    if (q->content_type && has_ctl(q->content_type)) return -1;
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return -1;
     if (q->bearer) {
         memcpy(auth, "Bearer ", 7);
         memcpy(auth + 7, q->bearer, strlen(q->bearer) + 1);
         esp_http_client_set_header(c, "Authorization", auth);
-        memset(auth, 0, sizeof(auth));
+        secure_zero(auth, sizeof(auth));
     }
     if (q->content_type) esp_http_client_set_header(c, "Content-Type", q->content_type);
     if (q->body) esp_http_client_set_post_field(c, q->body, (int)q->body_len);

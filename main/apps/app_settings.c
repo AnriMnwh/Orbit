@@ -23,6 +23,8 @@ static void show_now(void)
 {
     show_pending = false;
     if (!root || depth == 0) return;
+    lv_obj_set_style_bg_color(root, C_BG, 0);
+    lv_obj_set_style_text_color(root, C_TEXT, 0);
     lv_obj_clean(root);
     list = NULL, keep = false;
     stack[depth - 1]();
@@ -97,32 +99,42 @@ static void changed(void)
 
 /* -------------------------------------------------------------------- rows */
 
+/* Chromeless left-aligned WP8/10 settings row container (0px radius, subtle bottom rule). */
 static lv_obj_t *chip(int height)
 {
-    lv_obj_t *r = ui_box(list, 344, height);
-    lv_obj_set_style_radius(r, height / 2, 0);
-    lv_obj_set_style_bg_color(r, C_SURF, 0);
-    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+    lv_obj_t *r = ui_box(list, 308, height);
+    lv_obj_set_style_radius(r, 0, 0);
+    lv_obj_set_style_bg_color(r, C_BG, 0);
+    lv_obj_set_style_bg_opa(r, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(r, 1, 0);
+    lv_obj_set_style_border_color(r, C_LINE, 0);
+    lv_obj_set_style_border_opa(r, LV_OPA_50, 0);
     return r;
 }
 
 static void page_title(const char *title)
 {
+    char lc[40];
+    snprintf(lc, sizeof(lc), "%.39s", title);
+    for (char *p = lc; *p; p++) {
+        if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
+    }
     list = ui_list(root);
-    lv_obj_t *h = ui_label(list, title, F24, C_TEXT);
-    lv_obj_set_style_margin_bottom(h, 6, 0);
+    ui_page_header(list, "SETTINGS", lc);
 }
 
-/* One tappable row: icon, label, and a value on the right (accent when `on`). */
+/* Chromeless left-aligned WP8/10 row: optional icon, primary label, value or WP toggle. */
 static lv_obj_t *row(const lv_image_dsc_t *icon, const char *label, const char *value, bool on, lv_event_cb_t cb, void *arg)
 {
-    lv_obj_t *r = chip(72);
+    lv_obj_t *r = chip(64);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_hor(r, 22, 0);
+    lv_obj_set_style_pad_hor(r, 4, 0);
     lv_obj_set_style_pad_column(r, 12, 0);
     if (cb) {
-        lv_obj_set_style_bg_color(r, C_SURF2, LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(r, C_SURF, LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_STATE_PRESSED);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, cb, LV_EVENT_SHORT_CLICKED, arg);
     } else {
@@ -132,10 +144,12 @@ static lv_obj_t *row(const lv_image_dsc_t *icon, const char *label, const char *
     lv_obj_t *l = ui_label(r, label, F20, C_TEXT);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_flex_grow(l, 1);
-    if (value && value[0]) {
-        lv_obj_t *v = ui_label(r, value, F20, on ? ui_accent() : C_DIM);
+    if (cb == st_toggle) {
+        ui_toggle(r, on);
+    } else if (value && value[0]) {
+        lv_obj_t *v = ui_label(r, value, F16B, on ? ui_accent() : C_DIM);
         lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_max_width(v, 150, 0);
+        lv_obj_set_style_max_width(v, 140, 0);
     }
     return r;
 }
@@ -143,31 +157,29 @@ static lv_obj_t *row(const lv_image_dsc_t *icon, const char *label, const char *
 static void note(const char *text)
 {
     lv_obj_t *l = ui_label(list, text, F16, C_DIM);
-    lv_obj_set_width(l, 300);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(l, 308);
+    lv_obj_set_style_margin_top(l, 6, 0);
 }
 
 static void slider_row(const lv_image_dsc_t *icon, int value, int min, lv_event_cb_t cb)
 {
-    lv_obj_t *r = chip(72);
-    lv_obj_align(ui_icon(r, icon, C_DIM), LV_ALIGN_LEFT_MID, 24, 0);
+    lv_obj_t *r = chip(64);
+    lv_obj_align(ui_icon(r, icon, ui_accent()), LV_ALIGN_LEFT_MID, 4, 0);
     lv_obj_t *s = lv_slider_create(r);
     lv_obj_remove_style_all(s);
-    lv_obj_set_size(s, 224, 14);
-    lv_obj_align(s, LV_ALIGN_LEFT_MID, 78, 0);
+    lv_obj_set_size(s, 248, 6);
+    lv_obj_align(s, LV_ALIGN_LEFT_MID, 48, 0);
     lv_slider_set_range(s, min, 100);
     lv_slider_set_value(s, value, LV_ANIM_OFF);
-    lv_obj_set_style_radius(s, 7, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s, C_SURF2, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(s, 7, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s, ui_accent(), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, LV_PART_KNOB);
     lv_obj_set_style_bg_color(s, C_TEXT, LV_PART_KNOB);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(s, 9, LV_PART_KNOB);
-    lv_obj_set_ext_click_area(s, 24);
+    lv_obj_set_style_pad_ver(s, 8, LV_PART_KNOB);
+    lv_obj_set_style_pad_hor(s, 4, LV_PART_KNOB);
+    lv_obj_set_ext_click_area(s, 20);
     lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s, cb, LV_EVENT_RELEASED, NULL);
 }
@@ -201,7 +213,7 @@ lv_obj_t *st_free_title(const char *text, int y)
 lv_obj_t *st_free_text(const char *text, const lv_font_t *font, lv_color_t color, int y)
 {
     lv_obj_t *l = ui_label(root, text, font, color);
-    lv_obj_set_width(l, 330);
+    lv_obj_set_width(l, 308);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
     return l;
@@ -222,7 +234,9 @@ static void qr(const char *payload, int y)
     lv_obj_t *plate = ui_box(root, 168, 168);
     lv_obj_set_style_bg_color(plate, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(plate, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(plate, 18, 0);
+    lv_obj_set_style_border_width(plate, 2, 0);
+    lv_obj_set_style_border_color(plate, C_LINE, 0);
+    lv_obj_set_style_border_opa(plate, LV_OPA_COVER, 0);
     lv_obj_align(plate, LV_ALIGN_TOP_MID, 0, y);
     lv_obj_t *code = lv_qrcode_create(plate);
     lv_qrcode_set_size(code, 140);
@@ -488,7 +502,6 @@ static void connectivity_page(void)
 
 static const uint8_t TIMEOUTS[] = {8, 12, 20, 30, 60};
 static const char *const AOD_NAMES[AOD_COUNT] = {"Off", "Clock", "Photos"};
-static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"Sky", "Mint", "Rose", "Violet", "Peach", "Sun"};
 static const char *const COMP_NAMES[COMP_COUNT] = {"Battery", "Steps", "Weather", "Day", "Pet", "Agenda", "None"};
 static const char *const TILE_NAMES[TILE_KINDS] = {"", "Music", "Activity", "Weather", "Timer", "Alarm", "Pet", "Agenda"};
 
@@ -593,6 +606,9 @@ static void display_page(void)
     char buf[16];
     page_title("Display");
     slider_row(&ic_sun_28, CFG.brightness, 5, brightness_changed);
+    row(&ic_half_28, "Light theme", CFG.theme_light ? "Light" : "Dark", CFG.theme_light, st_toggle, &CFG.theme_light);
+    row(&ic_spark_28, "Accent colour", ui_accent_name(CFG.accent), true, cycle_accent, NULL);
+    row(&ic_face_28, "Watch face", FACE_NAMES[CFG.face], true, open_faces, NULL);
     row(&ic_clock_28, "Always-on", AOD_NAMES[CFG.aod_mode], CFG.aod_mode != AOD_OFF, cycle_aod, NULL);
     if (CFG.aod_mode == AOD_PHOTOS) {
         snprintf(buf, sizeof(buf), "%d min", CFG.photo_minutes);
@@ -601,12 +617,10 @@ static void display_page(void)
     snprintf(buf, sizeof(buf), "%d s", CFG.timeout_s);
     row(&ic_timer_28, "Screen timeout", buf, true, cycle_timeout, NULL);
     row(&ic_steps_28, "Raise to wake", on_off(CFG.raise_to_wake), CFG.raise_to_wake, st_toggle, &CFG.raise_to_wake);
-    row(&ic_face_28, "Watch face", FACE_NAMES[CFG.face], true, open_faces, NULL);
-    row(NULL, "Left ring", COMP_NAMES[CFG.comp_left], true, cycle_left, NULL);
-    row(NULL, "Right ring", COMP_NAMES[CFG.comp_right], true, cycle_right, NULL);
-    row(&ic_spark_28, "Accent colour", ACCENT_NAMES[CFG.accent % ACCENT_COUNT], true, cycle_accent, NULL);
-    row(&ic_grid_28, "Grid launcher", on_off(CFG.grid_launcher), CFG.grid_launcher, st_toggle, &CFG.grid_launcher);
-    row(&ic_grid_28, "Tiles", NULL, false, st_open_page, (void *)tiles_page);
+    row(NULL, "Left stat", COMP_NAMES[CFG.comp_left], true, cycle_left, NULL);
+    row(NULL, "Right stat", COMP_NAMES[CFG.comp_right], true, cycle_right, NULL);
+    row(&ic_grid_28, "Tile grid apps", on_off(CFG.grid_launcher), CFG.grid_launcher, st_toggle, &CFG.grid_launcher);
+    row(&ic_grid_28, "Start tiles", NULL, false, st_open_page, (void *)tiles_page);
 }
 
 /* --------------------------------------------------------- sound and alerts */

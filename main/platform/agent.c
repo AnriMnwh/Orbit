@@ -270,6 +270,12 @@ static const char *explain(int status)
 static char *transcribe(const char *key, const int16_t *pcm, size_t samples, const char **err)
 {
     const char *model = cfg.stt;
+    for (const char *p = model; *p; p++) {
+        if ((unsigned char)*p < 0x20 || (unsigned char)*p == 0x7F) {
+            *err = "Invalid STT model name";
+            return NULL;
+        }
+    }
     char head[400];
     int head_len = snprintf(head, sizeof(head),
                             "--" BOUNDARY "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n"
@@ -499,14 +505,14 @@ static void agent_task(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         run();
-        memset(cfg.key, 0, sizeof(cfg.key)); /* only kept while a question is being answered */
+        secure_zero(cfg.key, sizeof(cfg.key)); /* only kept while a question is being answered */
         cancel_pending = false;
     }
 }
 
 static void fail_now(const char *why)
 {
-    memset(cfg.key, 0, sizeof(cfg.key));
+    secure_zero(cfg.key, sizeof(cfg.key));
     S.agent.status = AGENT_ERROR;
     strlcpy(S.agent.error, why, sizeof(S.agent.error));
     bus_emit(EVT_AGENT, NULL);

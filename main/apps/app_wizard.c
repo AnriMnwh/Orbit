@@ -1,23 +1,21 @@
-/* The first-boot setup: a few full-screen steps (Wi-Fi, time zone, phone,
- * look) that run as pages inside the Settings screen, so they share its
- * page stack and rebuild-on-change machinery (app_settings.c).
- */
+/* Metro first-boot setup wizard: Zune / WP10 left-aligned lowercase headers,
+ * sharp 0px buttons, 2x4 Metro accent swatch grid, Dark/Light toggle, and
+ * updated WP8/10 gesture tips. */
 #include <stdio.h>
 #include <string.h>
 
 #include "settings_priv.h"
 
 #define WIZARD_STEPS 6
-static int wizard = -1; /* current first-boot step, or -1 in plain Settings */
-static lv_obj_t *root;  /* the setup screen, which Settings owns */
-static bool wz_android;
+static int wizard = -1;
+static lv_obj_t *root;
+static bool wz_android = true;
 
 void wizard_reset(void)
 {
     wizard = -1;
 }
 
-/* Back inside setup steps to the previous step. */
 bool wizard_back(void)
 {
     if (wizard <= 0) return false;
@@ -31,80 +29,88 @@ static void wizard_next(lv_event_t *e)
     wizard_go(wizard + 1);
 }
 
-/* The frame every step shares: a badge, a title, a line or two of text, and
- * progress dots along the bottom, the way phone setup screens do it. */
-static void wz_frame(const lv_image_dsc_t *icon, lv_color_t color, const char *title, const char *text)
+static void wz_frame(const char *kicker, const char *title, const char *text)
 {
-    lv_obj_t *badge = ui_round_btn(root, 76, ui_tint(color, 26), icon, color, NULL, NULL);
-    lv_obj_remove_flag(badge, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 36);
-    st_free_text(title, F28, C_TEXT, 122);
-    if (text) st_free_text(text, F16, C_DIM, 162);
+    lv_color_t acc = ui_accent();
+    lv_obj_t *k = ui_label(root, kicker, F14, acc);
+    lv_obj_set_style_text_letter_space(k, 2, 0);
+    lv_obj_align(k, LV_ALIGN_TOP_LEFT, 80, 78);
 
-    lv_obj_t *dots = ui_box(root, WIZARD_STEPS * 16, 10);
-    lv_obj_remove_flag(dots, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -14);
+    lv_obj_t *t = ui_label_fit(root, title, F36, C_TEXT, 306);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 80, 98);
+
+    if (text) {
+        lv_obj_t *b = ui_label(root, text, F16, C_DIM);
+        lv_obj_set_width(b, 306);
+        lv_obj_align(b, LV_ALIGN_TOP_LEFT, 80, 148);
+    }
+
+    /* Sharp square step bar along the bottom */
+    lv_obj_t *bars = ui_box(root, WIZARD_STEPS * 22, 4);
+    lv_obj_remove_flag(bars, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(bars, LV_ALIGN_BOTTOM_MID, 0, -24);
     for (int i = 0; i < WIZARD_STEPS; i++) {
-        lv_obj_t *d = ui_box(dots, 8, 8);
-        lv_obj_set_style_radius(d, 4, 0);
-        lv_obj_set_style_bg_color(d, i == wizard ? ui_accent() : C_SURF2, 0);
+        lv_obj_t *d = ui_box(bars, 16, 4);
+        lv_obj_set_style_bg_color(d, i <= wizard ? acc : C_SURF2, 0);
         lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
-        lv_obj_set_pos(d, 4 + i * 16, 1);
+        lv_obj_set_pos(d, i * 22, 0);
     }
 }
 
 static lv_obj_t *wz_button(const char *text, bool primary, int y, lv_event_cb_t cb, void *arg)
 {
-    lv_obj_t *b = ui_pill_btn(root, text, primary ? ui_accent() : C_SURF2, primary ? lv_color_black() : C_TEXT, cb, arg);
-    lv_obj_set_height(b, 52);
+    lv_obj_t *b = ui_flat_btn(root, text, primary, cb, arg);
+    lv_obj_set_size(b, 260, 48);
     lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, y);
     return b;
 }
 
 static void wz_welcome(void)
 {
-    wz_frame(&ic_spark_48, ui_accent(), "Hi there", "Let's get your Orbit ready. It takes about a minute.");
-    wz_button("Start", true, -70, wizard_next, NULL);
+    wz_frame("ORBIT SETUP", "hi there", "Let's set up your watch. It only takes a minute.");
+    wz_button("Start", true, -66, wizard_next, NULL);
 }
 
 static void wz_wifi(void)
 {
     char buf[80];
-    lv_color_t c = lv_color_hex(0x58B6FF);
     if (S.wifi.connected) {
-        snprintf(buf, sizeof(buf), "Connected to %s. The clock will set itself.", S.wifi.ssid);
-        wz_frame(&ic_check_48, C_GOOD, "You're online", buf);
-        wz_button("Next", true, -70, wizard_next, NULL);
+        snprintf(buf, sizeof(buf), "Connected to %s. Your clock will sync automatically.", S.wifi.ssid);
+        wz_frame("WI-FI", "you're online", buf);
+        wz_button("Next", true, -66, wizard_next, NULL);
         return;
     }
     if (S.wifi.joining) {
         snprintf(buf, sizeof(buf), "Joining %s...", st_pick_ssid());
-        wz_frame(&ic_wifi_48, c, "One moment", buf);
+        wz_frame("WI-FI", "one moment", buf);
+        lv_obj_t *ld = ui_metro_loader(root);
+        lv_obj_align(ld, LV_ALIGN_CENTER, 0, 20);
         return;
     }
-    wz_frame(&ic_wifi_48, c, "Connect to Wi-Fi",
+    wz_frame("WI-FI", "connect",
              S.wifi.failed ? "That didn't work. Check the password and try again."
-                           : "Used for the time, photos, maps and the assistant.");
-    wz_button("Choose network", true, -126, st_choose_network, NULL);
-    wz_button("Use my phone", false, -68, st_open_page, (void *)st_phone_page);
-    lv_obj_t *skip = ui_label(root, "Skip", F16, C_DIM);
+                           : "Used for time sync, photos, offline maps and assistant.");
+    wz_button("Choose network", true, -124, st_choose_network, NULL);
+    wz_button("Set up from phone", false, -68, st_open_page, (void *)st_phone_page);
+    lv_obj_t *skip = ui_label(root, "skip", F16, C_DIM);
     lv_obj_add_flag(skip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(skip, 14);
     lv_obj_add_event_cb(skip, wizard_next, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_align(skip, LV_ALIGN_BOTTOM_MID, 0, -36);
+    lv_obj_align(skip, LV_ALIGN_BOTTOM_MID, 0, -40);
 }
 
 static void wz_time(void)
 {
-    st_free_title("YOUR TIME ZONE", 40);
-    st_zone_controls(74);
-    st_free_text(svc_time_valid() ? "Step until the time matches your phone." : "The time appears once Wi-Fi or your phone connects.",
-              F16, C_DIM, 262);
-    lv_obj_t *h = ui_pill_btn(root, CFG.clock_24h ? "24-hour" : "12-hour", C_SURF2, C_TEXT, st_toggle, &CFG.clock_24h);
-    lv_obj_set_height(h, 46);
+    st_free_title("TIME ZONE", 44);
+    st_zone_controls(76);
+    st_free_text(svc_time_valid() ? "Step until the time matches your phone."
+                                  : "Time sets automatically once connected.",
+                 F16, C_DIM, 258);
+    lv_obj_t *h = ui_flat_btn(root, CFG.clock_24h ? "24-hour" : "12-hour", false, st_toggle, &CFG.clock_24h);
+    lv_obj_set_size(h, 134, 46);
     lv_obj_align(h, LV_ALIGN_BOTTOM_MID, -72, -62);
-    lv_obj_t *n = ui_pill_btn(root, "Next", ui_accent(), lv_color_black(), wizard_next, NULL);
-    lv_obj_set_height(n, 46);
+    lv_obj_t *n = ui_flat_btn(root, "Next", true, wizard_next, NULL);
+    lv_obj_set_size(n, 134, 46);
     lv_obj_align(n, LV_ALIGN_BOTTOM_MID, 72, -62);
 }
 
@@ -116,51 +122,56 @@ static void wz_phone_kind(lv_event_t *e)
 
 static void wz_phone(void)
 {
-    lv_color_t c = lv_color_hex(0x4ADE9B);
     if (S.link.status == LINK_CONNECTED && !S.link.keys_mode) {
-        wz_frame(&ic_check_48, C_GOOD, "Phone connected", S.link.name[0] ? S.link.name : "Notifications and music are on their way.");
-        wz_button("Next", true, -70, wizard_next, NULL);
+        wz_frame("PHONE", "connected", S.link.name[0] ? S.link.name : "Alerts, music and calendar are ready.");
+        wz_button("Next", true, -66, wizard_next, NULL);
         return;
     }
-    wz_frame(&ic_phone_48, c, "Pair your phone",
-             wz_android ? "Install Gadgetbridge, tap +, and add Orbit as a Bangle.js."
-                        : "Open Settings > Bluetooth on your iPhone and tap Orbit.");
-    lv_obj_t *a = ui_pill_btn(root, "iPhone", wz_android ? C_SURF2 : c, wz_android ? C_TEXT : lv_color_black(), wz_phone_kind, NULL);
-    lv_obj_set_height(a, 46);
-    lv_obj_align(a, LV_ALIGN_BOTTOM_MID, -74, -126);
-    lv_obj_t *b = ui_pill_btn(root, "Android", wz_android ? c : C_SURF2, wz_android ? lv_color_black() : C_TEXT, wz_phone_kind,
-                              (void *)1);
-    lv_obj_set_height(b, 46);
-    lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 74, -126);
-    wz_button("Later", false, -62, wizard_next, NULL);
+    wz_frame("PHONE", "pair phone",
+             wz_android ? "Open the Orbit companion app on Android and tap Pair watch."
+                        : "Open Settings > Bluetooth on iPhone and tap Orbit.");
+    lv_obj_t *a = ui_flat_btn(root, "Android", wz_android, wz_phone_kind, (void *)1);
+    lv_obj_set_size(a, 134, 44);
+    lv_obj_align(a, LV_ALIGN_BOTTOM_MID, -72, -124);
+    lv_obj_t *b = ui_flat_btn(root, "iPhone", !wz_android, wz_phone_kind, NULL);
+    lv_obj_set_size(b, 134, 44);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 72, -124);
+    wz_button("Later", false, -66, wizard_next, NULL);
 }
 
 static void wz_accent(lv_event_t *e)
 {
     CFG.accent = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
-    settings_changed(); /* comes back round as EVT_SETTINGS and rebuilds the page */
+    settings_changed();
 }
 
-static void wz_face(lv_event_t *e)
+static void wz_theme(lv_event_t *e)
 {
     LV_UNUSED(e);
-    CFG.face = (uint8_t)((CFG.face + 1) % FACE_COUNT);
-    settings_changed(); /* comes back round as EVT_SETTINGS and rebuilds the page */
+    CFG.theme_light = !CFG.theme_light;
+    settings_changed();
 }
 
 static void wz_style(void)
 {
-    char buf[24];
-    wz_frame(&ic_face_48, ui_accent(), "Make it yours", "Pick a colour and a watch face. Both can change later.");
+    wz_frame("PERSONALIZE", "make it yours", "Pick your Metro accent and theme.");
+
+    /* Crisp 2x4 sharp 0px swatch grid (fits comfortably inside circular safe zone). */
+    lv_obj_t *grid = ui_box(root, 204, 100);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(grid, 8, 0);
+    lv_obj_set_style_pad_column(grid, 8, 0);
+    lv_obj_align(grid, LV_ALIGN_TOP_MID, 0, 184);
     for (int i = 0; i < ACCENT_COUNT; i++) {
-        lv_obj_t *s = ui_round_btn(root, 46, ui_accent_at(i), i == CFG.accent ? &ic_check_28 : NULL, lv_color_black(), wz_accent,
-                                   (void *)(uintptr_t)i);
-        lv_obj_align(s, LV_ALIGN_TOP_MID, (i - 2) * 56 - 28, 222);
+        lv_obj_t *s = ui_tile(grid, 44, 44, ui_accent_at(i), wz_accent, (void *)(uintptr_t)i);
+        if (i == CFG.accent) {
+            lv_obj_center(ui_icon(s, &ic_check_28, ui_on_color(ui_accent_at(i))));
+        }
     }
-    snprintf(buf, sizeof(buf), "Face: %s", FACE_NAMES[CFG.face]);
-    lv_obj_t *f = ui_pill_btn(root, buf, C_SURF2, C_TEXT, wz_face, NULL);
-    lv_obj_set_height(f, 46);
-    lv_obj_align(f, LV_ALIGN_BOTTOM_MID, 0, -124);
+
+    lv_obj_t *th = ui_flat_btn(root, CFG.theme_light ? "Theme: Light" : "Theme: Dark", false, wz_theme, NULL);
+    lv_obj_set_size(th, 220, 44);
+    lv_obj_align(th, LV_ALIGN_BOTTOM_MID, 0, -120);
     wz_button("Next", true, -62, wizard_next, NULL);
 }
 
@@ -175,13 +186,12 @@ static void wizard_finish(lv_event_t *e)
 
 static void wz_tips(void)
 {
-    st_free_text("You're all set", F28, C_TEXT, 50);
-    st_free_text("Swipe down for quick settings\nSwipe up for notifications\nSwipe sideways for tiles\n"
-              "Side button opens apps\nHold it to talk to the assistant",
-              F20, C_DIM, 100);
+    wz_frame("READY", "all set",
+             "Swipe down for Action Center\n"
+             "Swipe up or press Side for Start\n"
+             "Swipe left on Start for All Apps\n"
+             "Hold Side button for Assistant");
     wz_button("Done", true, -62, wizard_finish, NULL);
-    lv_obj_t *dots = ui_label(root, "It's all in Settings too.", F14, C_FAINT); /* short: the circle narrows here */
-    lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -30);
 }
 
 void wizard_go(int step)
@@ -199,4 +209,3 @@ void wizard_sim_step(int step)
     wizard_go(step);
 }
 #endif
-

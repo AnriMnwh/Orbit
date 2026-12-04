@@ -116,10 +116,11 @@ static char *fetch(tkey_t k, size_t *len, bool *downloaded)
     }
     if (!net_online()) return NULL;
 
-    /* A custom tile address is used as a format string, so it must contain
-     * exactly three "%d" (zoom, x, y) and no other "%". */
+    /* A custom tile address must use HTTPS and contain exactly three "%d"
+     * placeholders (zoom, x, y). Substitute them manually rather than passing
+     * a user-supplied format string to snprintf(). */
     char pattern[200], url[260];
-    bool custom = net_secret_get("tile_url", pattern, sizeof(pattern));
+    bool custom = net_secret_get("tile_url", pattern, sizeof(pattern)) && strncmp(pattern, "https://", 8) == 0;
     int marks = 0;
     for (const char *p = pattern; custom && *p; p++) {
         if (*p != '%') continue;
@@ -127,7 +128,19 @@ static char *fetch(tkey_t k, size_t *len, bool *downloaded)
         marks++;
     }
     if (!custom || marks != 3) strlcpy(pattern, DEFAULT_URL, sizeof(pattern));
-    snprintf(url, sizeof(url), pattern, k.z, k.x, k.y);
+    const int vals[3] = {k.z, k.x, k.y};
+    size_t u = 0;
+    int vi = 0;
+    for (const char *p = pattern; *p && u + 1 < sizeof(url);) {
+        if (p[0] == '%' && p[1] == 'd' && vi < 3) {
+            int w = snprintf(url + u, sizeof(url) - u, "%d", vals[vi++]);
+            if (w > 0) u += (size_t)w < sizeof(url) - u ? (size_t)w : sizeof(url) - u - 1;
+            p += 2;
+        } else {
+            url[u++] = *p++;
+        }
+    }
+    url[u] = 0;
     http_request_t q = {.url = url, .timeout_ms = 12000};
     http_reply_t r = {.max = 200000};
     int status = http_request(&q, &r);

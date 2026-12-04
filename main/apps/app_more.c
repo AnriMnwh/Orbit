@@ -23,12 +23,15 @@ static void alarm_paint(void)
     char buf[16];
     struct tm t = {.tm_hour = A.hour, .tm_min = A.minute};
     fmt_clock(buf, sizeof(buf), &t, false);
-    lv_label_set_text(al_time, buf);
+    lv_color_t acc = ui_accent();
+    ui_label_set(al_time, buf);
     lv_obj_set_style_text_color(al_time, A.on ? C_TEXT : C_FAINT, 0);
-    lv_obj_set_style_bg_color(al_toggle, A.on ? lv_color_hex(ALARM_COLOR) : C_SURF2, 0);
-    lv_obj_set_style_text_color(al_toggle_label, A.on ? lv_color_black() : C_TEXT, 0);
+    lv_obj_set_style_bg_color(al_toggle, A.on ? acc : C_BG, 0);
+    lv_obj_set_style_bg_opa(al_toggle, A.on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(al_toggle, A.on ? acc : C_TEXT, 0);
+    lv_obj_set_style_text_color(al_toggle_label, A.on ? ui_on_accent() : C_TEXT, 0);
     snprintf(buf, sizeof(buf), A.on ? "On  %s" : "Off", CFG.clock_24h ? "" : fmt_ampm(&t));
-    lv_label_set_text(al_toggle_label, buf);
+    ui_label_set(al_toggle_label, buf);
 }
 
 static void alarm_step(lv_event_t *e)
@@ -111,24 +114,24 @@ static struct {
 } F = {.day = -1};
 static uint8_t fit_saved[sizeof(F)]; /* what flash holds, to skip identical writes */
 
-static lv_obj_t *fit_scr, *fit_arc, *fit_steps, *fit_stats, *fit_bars[7];
+static lv_obj_t *fit_scr, *fit_bar, *fit_steps, *fit_stats, *fit_bars[7];
 
 static void fitness_paint(void)
 {
     if (!fit_scr) return;
     char buf[48];
+    lv_color_t acc = ui_accent();
     snprintf(buf, sizeof(buf), "%u", (unsigned)S.steps);
-    lv_label_set_text(fit_steps, buf);
-    ui_arc_set(fit_arc, CFG.step_goal ? (int)(S.steps * 100 / CFG.step_goal) : 0);
-    /* Rough estimates: 0.75 m and 0.04 kcal a step. */
+    ui_label_set(fit_steps, buf);
+    ui_bar_set(fit_bar, CFG.step_goal ? (int)(S.steps * 100 / CFG.step_goal) : 0);
     unsigned metres = (unsigned)(S.steps * 3 / 4), kcal = (unsigned)(S.steps / 25);
     snprintf(buf, sizeof(buf), "%u.%u km   " LV_SYMBOL_BULLET "   %u kcal", metres / 1000, metres % 1000 / 100, kcal);
-    lv_label_set_text(fit_stats, buf);
+    ui_label_set(fit_stats, buf);
     for (int i = 0; i < 7; i++) {
         unsigned v = i == 6 ? S.steps : F.steps[i];
         int h = 6 + (int)(v > CFG.step_goal || !CFG.step_goal ? 54 : v * 54 / CFG.step_goal);
         lv_obj_set_height(fit_bars[i], h);
-        lv_obj_set_style_bg_color(fit_bars[i], i == 6 ? lv_color_hex(FIT_COLOR) : C_SURF2, 0);
+        lv_obj_set_style_bg_color(fit_bars[i], i == 6 ? acc : C_SURF2, 0);
     }
 }
 
@@ -142,23 +145,30 @@ static void fitness_create(lv_obj_t *scr)
 {
     fit_scr = scr;
     lv_obj_add_event_cb(scr, fitness_closed, LV_EVENT_DELETE, NULL);
-    fit_arc = ui_arc(scr, 436, 14, C_SURF, lv_color_hex(FIT_COLOR), 135, 270);
-    lv_obj_center(fit_arc);
-    lv_obj_align(ui_label(scr, "STEPS TODAY", F16, C_DIM), LV_ALIGN_CENTER, 0, -118);
+    lv_color_t acc = ui_accent();
+
+    lv_obj_t *k = ui_label(scr, "STEPS TODAY", F14, acc);
+    lv_obj_set_style_text_letter_space(k, 2, 0);
+    lv_obj_align(k, LV_ALIGN_TOP_MID, 0, 56);
+
     fit_steps = ui_label(scr, "", &font_num_big, C_TEXT);
-    lv_obj_align(fit_steps, LV_ALIGN_CENTER, 0, -62);
-    fit_stats = ui_label(scr, "", F20, C_DIM);
+    lv_obj_align(fit_steps, LV_ALIGN_CENTER, 0, -90);
+
+    fit_bar = ui_bar(scr, 280, 5, C_SURF2, acc);
+    lv_obj_align(fit_bar, LV_ALIGN_CENTER, 0, -28);
+
+    fit_stats = ui_label(scr, "", F16, C_DIM);
     lv_obj_align(fit_stats, LV_ALIGN_CENTER, 0, -4);
 
-    lv_obj_t *chart = ui_box(scr, 7 * 26, 62);
-    lv_obj_align(chart, LV_ALIGN_CENTER, 0, 68);
+    lv_obj_t *chart = ui_box(scr, 7 * 28, 64);
+    lv_obj_align(chart, LV_ALIGN_CENTER, 0, 72);
     for (int i = 0; i < 7; i++) {
-        fit_bars[i] = ui_box(chart, 16, 6);
-        lv_obj_set_style_radius(fit_bars[i], 8, 0);
+        fit_bars[i] = ui_box(chart, 18, 6);
+        lv_obj_set_style_radius(fit_bars[i], 0, 0);
         lv_obj_set_style_bg_opa(fit_bars[i], LV_OPA_COVER, 0);
-        lv_obj_align(fit_bars[i], LV_ALIGN_BOTTOM_LEFT, 5 + i * 26, 0);
+        lv_obj_align(fit_bars[i], LV_ALIGN_BOTTOM_LEFT, 5 + i * 28, 0);
     }
-    lv_obj_align(ui_label(scr, "last 7 days", F14, C_FAINT), LV_ALIGN_CENTER, 0, 116);
+    lv_obj_align(ui_label(scr, "LAST 7 DAYS", F14, C_FAINT), LV_ALIGN_CENTER, 0, 122);
     fitness_paint();
 }
 
@@ -190,14 +200,17 @@ static void weather_fill(lv_obj_t *parent, bool tile)
         return;
     }
     char buf[32];
-    lv_obj_align(ui_icon(parent, weather_icon(), lv_color_hex(WEATHER_COLOR)), LV_ALIGN_CENTER, 0, -112);
-    snprintf(buf, sizeof(buf), "%d", S.weather.temp_c);
-    lv_obj_t *temp = ui_label(parent, buf, &font_num_big, C_TEXT);
-    lv_obj_align(temp, LV_ALIGN_CENTER, 0, -34);
-    lv_obj_align_to(ui_label(parent, "\xC2\xB0", F48, C_TEXT), temp, LV_ALIGN_OUT_RIGHT_TOP, 2, 8);
-    lv_obj_align(ui_label_fit(parent, S.weather.text, F24, C_TEXT, 300), LV_ALIGN_CENTER, 0, 36);
+    lv_color_t acc = ui_accent();
+    lv_obj_t *k = ui_label(parent, "WEATHER", F14, acc);
+    lv_obj_set_style_text_letter_space(k, 2, 0);
+    lv_obj_align(k, LV_ALIGN_TOP_LEFT, 74, 72);
+    lv_obj_align(ui_icon(parent, weather_icon(), acc), LV_ALIGN_TOP_RIGHT, -74, 68);
+    snprintf(buf, sizeof(buf), "%d\xC2\xB0", S.weather.temp_c);
+    lv_obj_t *temp = ui_label(parent, buf, &font_num_hero_light, C_TEXT);
+    lv_obj_align(temp, LV_ALIGN_TOP_LEFT, 70, 96);
+    lv_obj_align(ui_label_fit(parent, S.weather.text, F28, C_TEXT, 320), LV_ALIGN_TOP_LEFT, 74, 248);
     snprintf(buf, sizeof(buf), "High %d\xC2\xB0   Low %d\xC2\xB0", S.weather.hi_c, S.weather.lo_c);
-    lv_obj_align(ui_label(parent, buf, F20, C_DIM), LV_ALIGN_CENTER, 0, 76);
+    lv_obj_align(ui_label(parent, buf, F20, C_DIM), LV_ALIGN_TOP_LEFT, 74, 290);
     LV_UNUSED(tile);
 }
 
@@ -291,21 +304,24 @@ static void calc_create(lv_obj_t *scr)
     lv_obj_set_width(ca_display, 190);
     lv_obj_set_style_text_align(ca_display, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(ca_display, LV_ALIGN_CENTER, 22, -146);
-    lv_obj_t *clear = ui_round_btn(scr, 48, C_SURF2, NULL, C_TEXT, calc_key, (void *)(intptr_t)'C');
+    lv_obj_t *clear = ui_tile(scr, 50, 44, C_SURF2, NULL, NULL);
+    lv_obj_add_flag(clear, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(clear, calc_key, LV_EVENT_PRESSED, (void *)(intptr_t)'C');
     lv_obj_center(ui_label(clear, "C", F20, C_TEXT));
-    lv_obj_align(clear, LV_ALIGN_CENTER, -112, -146);
+    lv_obj_align(clear, LV_ALIGN_CENTER, -110, -146);
 
     static const char keys[16] = {'7', '8', '9', '/', '4', '5', '6', 'x', '1', '2', '3', '-', '0', '.', '=', '+'};
-    lv_color_t c = lv_color_hex(CALC_COLOR);
+    lv_color_t acc = ui_accent(), on_acc = ui_on_accent();
     for (int i = 0; i < 16; i++) {
         char k = keys[i];
         bool op = i % 4 == 3, eq = k == '=';
-        lv_obj_t *b = ui_round_btn(scr, 60, eq ? c : (op ? ui_tint(c, 30) : C_SURF), NULL, C_TEXT, NULL, NULL);
+        lv_obj_t *b = ui_tile(scr, 60, 58, eq ? acc : (op ? C_SURF2 : C_SURF), NULL, NULL);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(b, calc_key, LV_EVENT_PRESSED, (void *)(intptr_t)k);
         lv_obj_set_ext_click_area(b, 2);
-        lv_obj_align(b, LV_ALIGN_CENTER, -99 + (i % 4) * 66, -72 + (i / 4) * 66);
+        lv_obj_align(b, LV_ALIGN_CENTER, -99 + (i % 4) * 66, -72 + (i / 4) * 64);
         char s[2] = {k, 0};
-        lv_obj_center(ui_label(b, s, F24, eq ? lv_color_black() : (op ? c : C_TEXT)));
+        lv_obj_center(ui_label(b, s, F24, eq ? on_acc : (op ? acc : C_TEXT)));
     }
 }
 

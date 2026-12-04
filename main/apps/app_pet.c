@@ -163,7 +163,7 @@ void pet_summary(int *health_pct, int *mood_out)
 
 /* ------------------------------------------------------------------- view */
 
-static lv_obj_t *v_scr, *v_pet, *v_mood, *v_arc[4], *v_ctx, *v_modal;
+static lv_obj_t *v_scr, *v_pet, *v_mood, *v_bar[4], *v_ctx, *v_modal;
 static uint32_t v_phase;
 static int v_hop, v_munch;
 static int v_game_round, v_game_wins, v_look_dir; /* mini-game state: 0=none, 1=left, 2=right */
@@ -324,21 +324,28 @@ static void float_icon(const lv_image_dsc_t *icon, lv_color_t c, int x)
 
 static void pet_paint(void)
 {
-    static const char *const moods[] = {"Fast asleep", "Happy", "Content", "Hungry", "Bored", "Sleepy", "Needs a wash", "Sick!"};
+    static const char *const moods[] = {"fast asleep", "happy", "content", "hungry", "bored", "sleepy", "needs a wash", "sick!"};
     if (!v_scr) return;
-    lv_label_set_text(v_mood, P.hatched ? moods[pet_mood()] : "Tap the egg");
+    ui_label_set(v_mood, P.hatched ? moods[pet_mood()] : "tap the egg");
     const uint16_t vals[4] = {P.food, P.joy, P.energy, P.clean};
-    for (int i = 0; i < 4; i++) ui_arc_set(v_arc[i], P.hatched ? vals[i] / 100 : 0);
+    for (int i = 0; i < 4; i++) ui_bar_set(v_bar[i], P.hatched ? vals[i] / 100 : 0);
 
     if (P.sick) {
         lv_obj_set_style_bg_color(v_ctx, C_BAD, 0);
-        ui_icon_set(ui_btn_icon(v_ctx), &ic_heart_28, lv_color_black());
+        lv_obj_set_style_bg_opa(v_ctx, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(v_ctx, C_BAD, 0);
+        ui_icon_set(ui_btn_icon(v_ctx), &ic_heart_28, lv_color_white());
     } else if (P.attention) {
         lv_obj_set_style_bg_color(v_ctx, C_WARN, 0);
+        lv_obj_set_style_bg_opa(v_ctx, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(v_ctx, C_WARN, 0);
         ui_icon_set(ui_btn_icon(v_ctx), &ic_bell_28, lv_color_black());
     } else {
-        lv_obj_set_style_bg_color(v_ctx, P.asleep ? lv_color_hex(0xB69CFF) : C_SURF2, 0);
-        ui_icon_set(ui_btn_icon(v_ctx), &ic_zzz_28, P.asleep ? lv_color_black() : C_TEXT);
+        lv_color_t acc = ui_accent();
+        lv_obj_set_style_bg_color(v_ctx, acc, 0);
+        lv_obj_set_style_bg_opa(v_ctx, P.asleep ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_color(v_ctx, P.asleep ? acc : C_TEXT, 0);
+        ui_icon_set(ui_btn_icon(v_ctx), &ic_zzz_28, P.asleep ? ui_on_accent() : C_TEXT);
     }
     lv_obj_invalidate(v_pet);
 }
@@ -588,12 +595,6 @@ static void pet_closed(lv_event_t *e)
     pet_save();
 }
 
-static void place_on_ring(lv_obj_t *o, int radius, float deg)
-{
-    float r = deg * 3.14159265f / 180.0f;
-    lv_obj_align(o, LV_ALIGN_CENTER, (int)(radius * cosf(r)), (int)(radius * sinf(r)));
-}
-
 static void pet_create(lv_obj_t *scr)
 {
     pet_load();
@@ -602,35 +603,41 @@ static void pet_create(lv_obj_t *scr)
     v_modal = NULL;
     v_phase = 1, v_hop = 0, v_munch = 0, v_look_dir = 0;
 
+    /* 4 flat horizontal Metro stat meters across the top safe zone */
     static const lv_image_dsc_t *const icons[4] = {&ic_apple_28, &ic_heart_28, &ic_bolt_28, &ic_drop_28};
-    static const uint32_t colors[4] = {0xFFB45A, 0xFF6B9A, 0xFFE066, 0x58B6FF};
+    lv_color_t acc = ui_accent();
+    lv_obj_t *stats = ui_box(scr, 286, 44);
+    lv_obj_set_flex_flow(stats, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(stats, 10, 0);
+    lv_obj_align(stats, LV_ALIGN_TOP_MID, 0, 44);
     for (int i = 0; i < 4; i++) {
-        lv_obj_t *box = ui_box(scr, 60, 60);
-        place_on_ring(box, 168, 216.0f + i * 36.0f);
-        v_arc[i] = ui_arc(box, 60, 5, C_SURF2, lv_color_hex(colors[i]), 270, 360);
-        lv_obj_center(v_arc[i]);
-        lv_obj_center(ui_icon(box, icons[i], lv_color_hex(colors[i])));
+        lv_obj_t *cell = ui_box(stats, 64, 44);
+        lv_obj_t *ic = ui_icon(cell, icons[i], acc);
+        lv_image_set_scale(ic, 175);
+        lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 0);
+        v_bar[i] = ui_bar(cell, 64, 4, C_SURF2, acc);
+        lv_obj_align(v_bar[i], LV_ALIGN_BOTTOM_MID, 0, -4);
     }
 
-    v_mood = ui_label(scr, "", F16, C_DIM);
-    lv_obj_set_style_text_letter_space(v_mood, 1, 0);
-    lv_obj_align(v_mood, LV_ALIGN_CENTER, 0, -112);
+    v_mood = ui_label(scr, "", F20, C_DIM);
+    lv_obj_align(v_mood, LV_ALIGN_TOP_MID, 0, 92);
 
-    v_pet = ui_box(scr, 240, 220);
-    lv_obj_align(v_pet, LV_ALIGN_CENTER, 0, -6);
+    v_pet = ui_box(scr, 230, 210);
+    lv_obj_align(v_pet, LV_ALIGN_CENTER, 0, 2);
     lv_obj_add_flag(v_pet, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(v_pet, pet_draw, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_add_event_cb(v_pet, pet_tapped, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_event_cb(v_pet, pet_stats, LV_EVENT_LONG_PRESSED, NULL);
 
-    lv_obj_t *feed = ui_round_btn(scr, 68, C_SURF2, &ic_apple_28, C_TEXT, pet_feed, NULL);
-    place_on_ring(feed, 172, 144.0f);
-    lv_obj_t *play = ui_round_btn(scr, 68, C_SURF2, &ic_ball_28, C_TEXT, pet_play, NULL);
-    place_on_ring(play, 172, 108.0f);
-    lv_obj_t *wash = ui_round_btn(scr, 68, C_SURF2, &ic_drop_28, C_TEXT, pet_wash, NULL);
-    place_on_ring(wash, 172, 72.0f);
-    v_ctx = ui_round_btn(scr, 68, C_SURF2, &ic_zzz_28, C_TEXT, pet_context, NULL);
-    place_on_ring(v_ctx, 172, 36.0f);
+    /* Crisp WP8 2px ringed App Bar action row */
+    lv_obj_t *feed = ui_ring_btn(scr, 58, &ic_apple_28, C_TEXT, pet_feed, NULL);
+    lv_obj_align(feed, LV_ALIGN_BOTTOM_MID, -102, -52);
+    lv_obj_t *play = ui_ring_btn(scr, 58, &ic_ball_28, C_TEXT, pet_play, NULL);
+    lv_obj_align(play, LV_ALIGN_BOTTOM_MID, -34, -40);
+    lv_obj_t *wash = ui_ring_btn(scr, 58, &ic_drop_28, C_TEXT, pet_wash, NULL);
+    lv_obj_align(wash, LV_ALIGN_BOTTOM_MID, 34, -40);
+    v_ctx = ui_ring_btn(scr, 58, &ic_zzz_28, C_TEXT, pet_context, NULL);
+    lv_obj_align(v_ctx, LV_ALIGN_BOTTOM_MID, 102, -52);
 
     lv_obj_add_event_cb(scr, pet_closed, LV_EVENT_DELETE, NULL);
     bus_watch(scr, pet_event, NULL);

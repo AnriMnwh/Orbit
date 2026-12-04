@@ -33,12 +33,15 @@ static bool fp_ringing;
 static void find_paint(void)
 {
     bool android = S.link.status == LINK_CONNECTED && S.link.peer == PEER_ANDROID;
-    lv_obj_set_style_bg_color(fp_btn, fp_ringing ? lv_color_hex(FIND_COLOR) : C_SURF2, 0);
-    ui_icon_set(ui_btn_icon(fp_btn), NULL, fp_ringing ? lv_color_black() : (android ? C_TEXT : C_FAINT));
-    lv_label_set_text(fp_text, fp_ringing ? "Ringing. Tap to stop."
-                                          : android ? "Tap to make your phone ring"
-                                          : S.link.peer == PEER_IPHONE ? "iPhones don't offer this to accessories"
-                                          : "Phone not connected");
+    lv_color_t acc = ui_accent();
+    lv_obj_set_style_bg_color(fp_btn, acc, 0);
+    lv_obj_set_style_bg_opa(fp_btn, fp_ringing ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(fp_btn, fp_ringing ? acc : (android ? C_TEXT : C_FAINT), 0);
+    ui_icon_set(ui_btn_icon(fp_btn), NULL, fp_ringing ? ui_on_accent() : (android ? C_TEXT : C_FAINT));
+    ui_label_set(fp_text, fp_ringing ? "Ringing. Tap to stop."
+                                     : android ? "Tap to ring your phone"
+                                     : S.link.peer == PEER_IPHONE ? "Not available on iPhone"
+                                     : "Phone not connected");
 }
 
 static void find_tap(lv_event_t *e)
@@ -104,7 +107,7 @@ static void sun_row(lv_obj_t *scr, const char *name, bool ok, int minutes, int y
 
 static void sun_create(lv_obj_t *scr)
 {
-    lv_color_t c = lv_color_hex(SUN_COLOR);
+    lv_color_t c = ui_accent();
     double place[2] = {0, 0};
     bool known = svc_kv_load("place", place, sizeof(place));
     if (S.gps.fix) place[0] = S.gps.lat, place[1] = S.gps.lon, known = true;
@@ -128,7 +131,7 @@ static void sun_create(lv_obj_t *scr)
     sun_row(scr, "Golden ends", b, gold_am, -52, c);
     sun_row(scr, "Golden starts", d, gold_pm, -8, c);
     sun_row(scr, "Sunset", f, down, 36, C_TEXT);
-    sun_row(scr, "Blue hour ends", g, blue, 80, lv_color_hex(0xA8C7FA));
+    sun_row(scr, "Blue hour ends", g, blue, 80, C_DIM);
     char where[40];
     snprintf(where, sizeof(where), "%.2f, %.2f", place[0], place[1]);
     caption(scr, where, 128);
@@ -204,9 +207,9 @@ static void expo_create(lv_obj_t *scr)
     caption(scr, "METERED SHUTTER", -132);
     ex_base = expo_row(scr, -98, 1);
     ex_filter = expo_row(scr, -30, 10);
-    ex_result = ui_label(scr, "", F48, lv_color_hex(EXPO_COLOR));
+    ex_result = ui_label(scr, "", F48, ui_accent());
     lv_obj_align(ex_result, LV_ALIGN_CENTER, 0, 50);
-    ex_timer = ui_pill_btn(scr, "Time it", lv_color_hex(EXPO_COLOR), lv_color_black(), expo_time, NULL);
+    ex_timer = ui_flat_btn(scr, "Time it", true, expo_time, NULL);
     lv_obj_align(ex_timer, LV_ALIGN_CENTER, 0, 132);
     expo_paint();
 }
@@ -237,8 +240,10 @@ static void workout_paint(lv_timer_t *t)
     snprintf(buf, sizeof(buf), "%u steps  " LV_SYMBOL_BULLET "  %u.%02u km  " LV_SYMBOL_BULLET "  %u kcal", (unsigned)steps,
              metres / 1000, metres % 1000 / 10, (unsigned)(steps / 25));
     ui_label_set(wk_stats, K.active ? buf : "Start a walk or run");
-    lv_obj_set_style_bg_color(wk_go, K.active ? C_BAD : lv_color_hex(WORK_COLOR), 0);
-    ui_icon_set(ui_btn_icon(wk_go), K.active ? &ic_stop_48 : &ic_play_48, lv_color_black());
+    lv_color_t acc = ui_accent();
+    lv_obj_set_style_bg_color(wk_go, K.active ? C_BAD : acc, 0);
+    lv_obj_set_style_border_color(wk_go, K.active ? C_BAD : acc, 0);
+    ui_icon_set(ui_btn_icon(wk_go), K.active ? &ic_stop_48 : &ic_play_48, K.active ? lv_color_white() : ui_on_accent());
 }
 
 static void workout_go(lv_event_t *e)
@@ -249,7 +254,7 @@ static void workout_go(lv_event_t *e)
         uint32_t s = (svc_millis() - K.start_ms) / 1000, steps = S.steps >= K.start_steps ? S.steps - K.start_steps : 0;
         snprintf(buf, sizeof(buf), "%u min, %u steps, about %u kcal.", (unsigned)(s / 60), (unsigned)steps, (unsigned)(steps / 25));
         K.active = false;
-        shell_alert("Workout done", buf);
+        shell_alert("workout done", buf);
     } else {
         K.active = true, K.start_ms = svc_millis(), K.start_steps = S.steps;
     }
@@ -258,10 +263,10 @@ static void workout_go(lv_event_t *e)
 
 static void workout_create(lv_obj_t *scr)
 {
-    lv_obj_align(ui_icon(scr, &ic_dumbbell_48, lv_color_hex(WORK_COLOR)), LV_ALIGN_TOP_MID, 0, 54);
+    lv_obj_align(ui_icon(scr, &ic_dumbbell_48, ui_accent()), LV_ALIGN_TOP_MID, 0, 54);
     wk_time = big(scr, "", -52);
     wk_stats = caption(scr, "", 8);
-    wk_go = ui_round_btn(scr, 104, lv_color_hex(WORK_COLOR), &ic_play_48, lv_color_black(), workout_go, NULL);
+    wk_go = ui_round_btn(scr, 98, ui_accent(), &ic_play_48, ui_on_accent(), workout_go, NULL);
     lv_obj_align(wk_go, LV_ALIGN_CENTER, 0, 108);
     ui_timer_visual(scr, workout_paint, 1000, NULL);
     workout_paint(NULL);
@@ -304,14 +309,14 @@ static void presenter_closed(lv_event_t *e)
 
 static void presenter_create(lv_obj_t *scr)
 {
-    lv_color_t c = lv_color_hex(SLIDE_COLOR);
+    lv_color_t c = ui_accent();
     pr_start = svc_millis();
-    pr_state = ui_label_fit(scr, "", F14, C_DIM, 240); /* what the round screen allows this high up */
+    pr_state = ui_label_fit(scr, "", F14, C_DIM, 240);
+    lv_obj_set_style_text_align(pr_state, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(pr_state, LV_ALIGN_TOP_MID, 0, 40);
     pr_time = ui_label(scr, "", F36, C_TEXT);
     lv_obj_align(pr_time, LV_ALIGN_TOP_MID, 0, 64);
-    /* Arrow keys move slides in every presentation app; B blanks the screen. */
-    lv_obj_t *next = ui_round_btn(scr, 170, c, &ic_next_48, lv_color_black(), presenter_key, (void *)0x4F);
+    lv_obj_t *next = ui_round_btn(scr, 156, c, &ic_next_48, ui_on_accent(), presenter_key, (void *)0x4F);
     lv_obj_align(next, LV_ALIGN_CENTER, 62, 30);
     lv_obj_t *prev = ui_round_btn(scr, 96, C_SURF2, &ic_prev_48, C_TEXT, presenter_key, (void *)0x50);
     lv_obj_align(prev, LV_ALIGN_CENTER, -112, 30);

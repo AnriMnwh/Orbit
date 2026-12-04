@@ -231,7 +231,7 @@ class MediaRelay(
             MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI,
         )) {
             val uri = metadata.getString(key)?.let(Uri::parse) ?: continue
-            if (uri.scheme != "content" && uri.scheme != "file" && uri.scheme != "android.resource") continue
+            if (uri.scheme != "content" && uri.scheme != "android.resource") continue
             try {
                 decodeSmall(uri, target)?.let { return it }
             } catch (e: Exception) {

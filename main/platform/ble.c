@@ -158,6 +158,7 @@ static int info_access(uint16_t c, uint16_t attr, struct ble_gatt_access_ctxt *c
 static int nus_access(uint16_t c, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return 0;
+    if (!encrypted) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     static uint8_t buf[520];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &len) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -327,9 +328,11 @@ void ble_battery_get(int *percent, bool *charging)
 static int bulk_access(uint16_t c, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return 0;
+    if (!encrypted) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     static uint8_t frame[520];
     uint16_t len = 0;
-    if (ble_hs_mbuf_to_flat(ctxt->om, frame, sizeof(frame), &len) == 0) link_bulk_rx(frame, len);
+    if (ble_hs_mbuf_to_flat(ctxt->om, frame, sizeof(frame), &len) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    link_bulk_rx(frame, len);
     return 0;
 }
 
@@ -815,6 +818,7 @@ void svc_media(media_cmd_t cmd)
 {
     static const uint16_t usage[] = {0x00CD, 0x00B5, 0x00B6, 0x00E9, 0x00EA};
     static const char *const gb[] = {"play", "next", "previous", "volumeup", "volumedown", "shuffle", "repeat", "like"};
+    if ((int)cmd < 0 || (size_t)cmd >= sizeof(gb) / sizeof(gb[0])) return;
     if (cmd > MEDIA_VOL_DOWN) {
         /* Shuffle, repeat and like exist only with the Orbit phone app. */
         if (!app_mode || !ble_phone_is_android()) return;

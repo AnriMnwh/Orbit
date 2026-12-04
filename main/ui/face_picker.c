@@ -1,21 +1,17 @@
-/* The Watch faces app: My Faces switcher, Gallery and Edit mode (Colour,
- * Style, Complications). The faces themselves are built by watchface.c.
- */
+/* Metro Watch Faces switcher, Gallery, and Edit mode (2x4 Metro Colour grid,
+ * Style selector, Complications). */
 #include <string.h>
 
 #include "watchface_priv.h"
 
 const char *const FACE_NAMES[FACE_COUNT] = {"Digital", "Analog", "Modular", "Photo", "Minimal", "Custom"};
-/* Minimal and Custom have no style variants. */
 static const char *const STYLE_NAMES[FACE_COUNT][3] = {
-    {"Stacked", "Compact", "Minimal"},
+    {"Lock", "Stacked", "Pure"},
     {"Classic", "Minimal", "Sport"},
     {"Agenda", "Weather", "Pet"},
-    {"Bottom", "Top", "Corner"},
+    {"Bottom", "Top", "Compact"},
 };
 static const char *const COMP_NAMES[COMP_COUNT] = {"Battery", "Steps", "Weather", "Day", "Pet", "Agenda", "None"};
-
-/* ----------------------------------------------------- face picker & edit */
 
 static lv_obj_t *pk_scr;
 static bool pk_editing;
@@ -32,8 +28,6 @@ static void picker_deferred(void *arg)
     if (fn && pk_scr) fn();
 }
 
-/* Rebuilding the picker deletes the button being clicked, so it waits until
- * that button's event has finished. */
 static void picker_later(void (*fn)(void))
 {
     if (!pk_pending) lv_async_call(picker_deferred, NULL);
@@ -93,8 +87,7 @@ static void gallery_build(void)
 {
     lv_obj_clean(pk_scr);
     lv_obj_t *list = ui_list(pk_scr);
-    lv_obj_t *h = ui_label(list, "Add Watch Face", F24, C_TEXT);
-    lv_obj_set_style_margin_bottom(h, 8, 0);
+    ui_page_header(list, "LOCK SCREEN", "add face");
 
     bool shown[FACE_COUNT] = {false};
     int n = wf_visible_face_count();
@@ -102,8 +95,8 @@ static void gallery_build(void)
 
     for (int f = 0; f < FACE_COUNT; f++) {
         if (shown[f]) continue;
-        lv_obj_t *b = ui_pill_btn(list, FACE_NAMES[f], C_SURF, C_TEXT, gallery_add_face, (void *)(uintptr_t)f);
-        lv_obj_set_width(b, 280);
+        lv_obj_t *b = ui_flat_btn(list, FACE_NAMES[f], false, gallery_add_face, (void *)(uintptr_t)f);
+        lv_obj_set_width(b, 308);
     }
     ui_list_refresh(list);
 }
@@ -114,7 +107,7 @@ static void gallery_open(lv_event_t *e)
     picker_later(gallery_build);
 }
 
-/* ---- Apple Watch-style Edit Mode ---- */
+/* ---- Edit Mode ---- */
 
 enum { ED_COLOUR, ED_STYLE, ED_COMPS, ED_SLOT };
 static face_t ed_faces[3];
@@ -133,13 +126,13 @@ static void edit_refresh_previews(void)
     wf_previewing = false;
     if (ed_style_lbl) {
         if (pk_edit_face == FACE_CUSTOM) {
-            lv_label_set_text(ed_style_lbl, CUSTOM_FACES[CFG.custom_face < CUSTOM_FACE_COUNT ? CFG.custom_face : 0].name);
+            ui_label_set(ed_style_lbl, CUSTOM_FACES[CFG.custom_face < CUSTOM_FACE_COUNT ? CFG.custom_face : 0].name);
         } else {
-            lv_label_set_text(ed_style_lbl, STYLE_NAMES[pk_edit_face][CFG.face_style[pk_edit_face] % 3]);
+            ui_label_set(ed_style_lbl, STYLE_NAMES[pk_edit_face][CFG.face_style[pk_edit_face] % 3]);
         }
     }
-    if (ed_comp_lbl[0]) lv_label_set_text(ed_comp_lbl[0], COMP_NAMES[CFG.comp_left % COMP_COUNT]);
-    if (ed_comp_lbl[1]) lv_label_set_text(ed_comp_lbl[1], COMP_NAMES[CFG.comp_right % COMP_COUNT]);
+    if (ed_comp_lbl[0]) ui_label_set(ed_comp_lbl[0], COMP_NAMES[CFG.comp_left % COMP_COUNT]);
+    if (ed_comp_lbl[1]) ui_label_set(ed_comp_lbl[1], COMP_NAMES[CFG.comp_right % COMP_COUNT]);
 }
 
 static void edit_accent(lv_event_t *e)
@@ -157,7 +150,6 @@ static void edit_style_step(lv_event_t *e)
     edit_refresh_previews();
 }
 
-/* Custom: step through the faces saved on the setup page. */
 static void edit_slot_step(lv_event_t *e)
 {
     int d = (int)(intptr_t)lv_event_get_user_data(e);
@@ -187,7 +179,7 @@ static void edit_done(lv_event_t *e)
 
 static void edit_build(void)
 {
-    static const char *const titles[] = {"COLOUR", "STYLE", "COMPLICATIONS", "FACE"};
+    static const char *const titles[] = {"ACCENT", "STYLE", "COMPLICATIONS", "FACE"};
     pk_editing = true;
     lv_obj_clean(pk_scr);
     memset(ed_faces, 0, sizeof(ed_faces));
@@ -201,8 +193,6 @@ static void edit_build(void)
     lv_obj_set_scrollbar_mode(pages, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_flex_flow(pages, LV_FLEX_FLOW_ROW);
 
-    /* Custom faces carry their own colour and layout; Minimal has no style or
-     * complications. */
     int page_count = 0;
     if (pk_edit_face == FACE_CUSTOM) {
         ed_kind[page_count++] = ED_SLOT;
@@ -221,54 +211,58 @@ static void edit_build(void)
         ed_faces[p].photo_index = wf_photo_index();
 
         lv_obj_t *hdr = ui_label(page, titles[ed_kind[p]], F14, ui_accent());
-        lv_obj_set_style_bg_color(hdr, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(hdr, LV_OPA_80, 0);
-        lv_obj_set_style_pad_hor(hdr, 12, 0);
-        lv_obj_set_style_pad_ver(hdr, 2, 0);
-        lv_obj_set_style_radius(hdr, 12, 0);
+        lv_obj_set_style_bg_color(hdr, C_BG, 0);
+        lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_hor(hdr, 10, 0);
+        lv_obj_set_style_pad_ver(hdr, 3, 0);
         lv_obj_set_style_text_letter_space(hdr, 2, 0);
-        lv_obj_align(hdr, LV_ALIGN_TOP_MID, 0, 22); /* low enough for "COMPLICATIONS" to fit the curve */
+        lv_obj_align(hdr, LV_ALIGN_TOP_MID, 0, 22);
 
         if (ed_kind[p] == ED_COLOUR) {
-            lv_obj_t *bar = ui_box(page, LV_SIZE_CONTENT, 48);
-            lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
-            lv_obj_set_style_pad_column(bar, 8, 0);
-            lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -68);
+            /* 2x4 sharp 0px Metro accent swatch grid inside safe circular zone. */
+            lv_obj_t *grid = ui_box(page, 212, 104);
+            lv_obj_set_style_bg_color(grid, C_BG, 0);
+            lv_obj_set_style_bg_opa(grid, LV_OPA_90, 0);
+            lv_obj_set_style_pad_all(grid, 6, 0);
+            lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+            lv_obj_set_style_pad_row(grid, 6, 0);
+            lv_obj_set_style_pad_column(grid, 6, 0);
+            lv_obj_align(grid, LV_ALIGN_BOTTOM_MID, 0, -76);
             for (int c = 0; c < ACCENT_COUNT; c++) {
-                lv_obj_t *dot = ui_round_btn(bar, 40, ui_accent_at(c), NULL, C_TEXT, edit_accent, (void *)(uintptr_t)c);
+                lv_obj_t *sq = ui_tile(grid, 44, 44, ui_accent_at(c), edit_accent, (void *)(uintptr_t)c);
                 if (c == CFG.accent) {
-                    lv_obj_set_style_border_width(dot, 3, 0);
-                    lv_obj_set_style_border_color(dot, C_TEXT, 0);
+                    lv_obj_set_style_border_width(sq, 3, 0);
+                    lv_obj_set_style_border_color(sq, C_TEXT, 0);
+                    lv_obj_set_style_border_opa(sq, LV_OPA_COVER, 0);
                 }
             }
         } else if (ed_kind[p] == ED_STYLE || ed_kind[p] == ED_SLOT) {
             lv_event_cb_t step = ed_kind[p] == ED_SLOT ? edit_slot_step : edit_style_step;
-            lv_obj_t *prev = ui_round_btn(page, 48, C_SURF2, &ic_prev_28, C_TEXT, step, (void *)(intptr_t)-1);
-            lv_obj_align(prev, LV_ALIGN_BOTTOM_MID, -94, -66);
+            lv_obj_t *prev = ui_ring_btn(page, 46, &ic_prev_28, C_TEXT, step, (void *)(intptr_t)-1);
+            lv_obj_align(prev, LV_ALIGN_BOTTOM_MID, -94, -76);
             ed_style_lbl = ui_label(page, "", F20, C_TEXT);
             lv_obj_set_style_bg_color(ed_style_lbl, C_SURF, 0);
             lv_obj_set_style_bg_opa(ed_style_lbl, LV_OPA_COVER, 0);
             lv_obj_set_style_pad_hor(ed_style_lbl, 16, 0);
             lv_obj_set_style_pad_ver(ed_style_lbl, 6, 0);
-            lv_obj_set_style_radius(ed_style_lbl, 16, 0);
-            lv_obj_align(ed_style_lbl, LV_ALIGN_BOTTOM_MID, 0, -72);
-            lv_obj_t *next = ui_round_btn(page, 48, C_SURF2, &ic_next_28, C_TEXT, step, (void *)(intptr_t)1);
-            lv_obj_align(next, LV_ALIGN_BOTTOM_MID, 94, -66);
+            lv_obj_align(ed_style_lbl, LV_ALIGN_BOTTOM_MID, 0, -80);
+            lv_obj_t *next = ui_ring_btn(page, 46, &ic_next_28, C_TEXT, step, (void *)(intptr_t)1);
+            lv_obj_align(next, LV_ALIGN_BOTTOM_MID, 94, -76);
         } else {
-            lv_obj_t *l = ui_pill_btn(page, "", C_SURF2, C_TEXT, edit_comp_step, (void *)0);
-            lv_obj_set_height(l, 42);
-            lv_obj_align(l, LV_ALIGN_BOTTOM_MID, -76, -68);
+            lv_obj_t *l = ui_flat_btn(page, "", false, edit_comp_step, (void *)0);
+            lv_obj_set_size(l, 128, 42);
+            lv_obj_align(l, LV_ALIGN_BOTTOM_MID, -70, -78);
             ed_comp_lbl[0] = lv_obj_get_child(l, 0);
-            lv_obj_t *r = ui_pill_btn(page, "", C_SURF2, C_TEXT, edit_comp_step, (void *)1);
-            lv_obj_set_height(r, 42);
-            lv_obj_align(r, LV_ALIGN_BOTTOM_MID, 76, -68);
+            lv_obj_t *r = ui_flat_btn(page, "", false, edit_comp_step, (void *)1);
+            lv_obj_set_size(r, 128, 42);
+            lv_obj_align(r, LV_ALIGN_BOTTOM_MID, 70, -78);
             ed_comp_lbl[1] = lv_obj_get_child(r, 0);
         }
     }
 
-    lv_obj_t *done = ui_pill_btn(pk_scr, "Done", ui_accent(), lv_color_black(), edit_done, NULL);
-    lv_obj_set_height(done, 46);
-    lv_obj_align(done, LV_ALIGN_BOTTOM_MID, 0, -12);
+    lv_obj_t *done = ui_flat_btn(pk_scr, "Done", true, edit_done, NULL);
+    lv_obj_set_size(done, 148, 44);
+    lv_obj_align(done, LV_ALIGN_BOTTOM_MID, 0, -22);
     edit_refresh_previews();
 }
 
@@ -307,32 +301,29 @@ static void picker_rebuild(void)
         lv_obj_t *sheet = ui_box(page, SCR, SCR);
         lv_obj_add_event_cb(sheet, picker_choose, LV_EVENT_SHORT_CLICKED, (void *)(uintptr_t)f);
 
-        lv_obj_t *name = ui_label(page, FACE_NAMES[f], F16, lv_color_black());
-        lv_obj_set_style_bg_color(name, f == CFG.face ? ui_accent() : C_TEXT, 0);
+        lv_obj_t *name = ui_label(page, FACE_NAMES[f], F14, f == CFG.face ? ui_on_accent() : C_TEXT);
+        lv_obj_set_style_bg_color(name, f == CFG.face ? ui_accent() : C_SURF, 0);
         lv_obj_set_style_bg_opa(name, LV_OPA_COVER, 0);
         lv_obj_set_style_pad_hor(name, 14, 0);
         lv_obj_set_style_pad_ver(name, 4, 0);
-        lv_obj_set_style_radius(name, 14, 0);
         lv_obj_align(name, LV_ALIGN_TOP_MID, 0, 14);
 
-        /* Lifted well clear of the bottom edge, where the round screen is
-         * narrower than this row. */
-        lv_obj_t *edit = ui_pill_btn(page, "Edit", C_SURF2, C_TEXT, picker_edit, (void *)(uintptr_t)f);
-        lv_obj_set_height(edit, 46);
-        lv_obj_align(edit, LV_ALIGN_BOTTOM_MID, n > 1 ? -56 : 0, -34);
+        lv_obj_t *edit = ui_flat_btn(page, "Edit", false, picker_edit, (void *)(uintptr_t)f);
+        lv_obj_set_size(edit, 108, 44);
+        lv_obj_align(edit, LV_ALIGN_BOTTOM_MID, n > 1 ? -54 : 0, -34);
         if (n > 1) {
-            lv_obj_t *mv = ui_round_btn(page, 46, C_SURF2, &ic_next_28, C_TEXT, picker_move, (void *)(intptr_t)i);
-            lv_obj_align(mv, LV_ALIGN_BOTTOM_MID, 22, -34);
-            lv_obj_t *hide = ui_round_btn(page, 46, ui_tint(C_BAD, 30), &ic_trash_28, C_BAD, picker_hide, (void *)(uintptr_t)f);
-            lv_obj_align(hide, LV_ALIGN_BOTTOM_MID, 78, -34);
+            lv_obj_t *mv = ui_ring_btn(page, 44, &ic_next_28, C_TEXT, picker_move, (void *)(intptr_t)i);
+            lv_obj_align(mv, LV_ALIGN_BOTTOM_MID, 26, -34);
+            lv_obj_t *hide = ui_ring_btn(page, 44, &ic_trash_28, C_BAD, picker_hide, (void *)(uintptr_t)f);
+            lv_obj_align(hide, LV_ALIGN_BOTTOM_MID, 80, -34);
         }
     }
 
     if (n < FACE_COUNT) {
         lv_obj_t *add_page = ui_box(pages, SCR, SCR);
-        lv_obj_t *plus = ui_round_btn(add_page, 120, C_SURF2, &ic_plus_48, ui_accent(), gallery_open, NULL);
+        lv_obj_t *plus = ui_ring_btn(add_page, 108, &ic_plus_48, ui_accent(), gallery_open, NULL);
         lv_obj_align(plus, LV_ALIGN_CENTER, 0, -24);
-        lv_obj_align(ui_label(add_page, "Add Watch Face", F24, C_TEXT), LV_ALIGN_CENTER, 0, 68);
+        lv_obj_align(ui_label(add_page, "add face", F36, C_TEXT), LV_ALIGN_CENTER, 0, 68);
     }
 
     lv_obj_update_layout(pages);

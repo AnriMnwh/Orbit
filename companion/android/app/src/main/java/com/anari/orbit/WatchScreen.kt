@@ -94,7 +94,7 @@ fun WatchTab(watch: WatchState, access: Access, settings: Settings, request: (Ar
     if (watch.address != null) {
         Spacer(Modifier.height(20.dp))
         TextButton(
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier.padding(horizontal = 24.dp),
             onClick = {
                 LinkService.stop(context)
                 forget(context)

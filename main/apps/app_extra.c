@@ -158,46 +158,51 @@ static void world_tick(void)
 
 static void world_build(void)
 {
-    lv_color_t c = lv_color_hex(WORLD_COLOR);
+    lv_color_t c = ui_accent();
     time_t now = svc_time();
     int32_t keep = lv_obj_get_scroll_y(wc_list);
     lv_obj_clean(wc_list);
     wc_cards_n = 0;
+
+    ui_page_header(wc_list, "CLOCK", "world clock");
 
     for (int i = 0; i < CITY_COUNT; i++) {
         if (!(wc_chosen & (1u << i))) continue;
         char day_line[48], clock[12];
         const char *half;
         world_texts(i, now, day_line, sizeof(day_line), clock, sizeof(clock), &half);
-        lv_obj_t *card = ui_box(wc_list, 330, 96);
-        lv_obj_set_style_radius(card, 30, 0);
+        lv_obj_t *card = ui_box(wc_list, 308, 86);
         lv_obj_set_style_bg_color(card, C_SURF, 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_side(card, LV_BORDER_SIDE_LEFT, 0);
+        lv_obj_set_style_border_width(card, 4, 0);
+        lv_obj_set_style_border_color(card, c, 0);
+        lv_obj_set_style_border_opa(card, LV_OPA_COVER, 0);
         lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(card, world_toggle, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
 
         lv_obj_t *name = ui_label(card, CITIES[i].name, F24, C_TEXT);
-        lv_obj_align(name, LV_ALIGN_TOP_LEFT, 22, 16);
-        lv_obj_t *day = ui_label(card, day_line, F16, C_DIM);
-        lv_obj_align(day, LV_ALIGN_BOTTOM_LEFT, 22, -16);
+        lv_obj_align(name, LV_ALIGN_TOP_LEFT, 16, 12);
+        lv_obj_t *day = ui_label(card, day_line, F14, C_DIM);
+        lv_obj_align(day, LV_ALIGN_BOTTOM_LEFT, 16, -12);
 
         lv_obj_t *time = ui_label(card, clock, F36, c);
-        lv_obj_align(time, LV_ALIGN_RIGHT_MID, half[0] ? -58 : -22, 0);
+        lv_obj_align(time, LV_ALIGN_RIGHT_MID, half[0] ? -50 : -16, 0);
         lv_obj_t *ampm = NULL;
         if (half[0]) {
-            ampm = ui_label(card, half, F16, c);
-            lv_obj_align(ampm, LV_ALIGN_RIGHT_MID, -22, 8);
+            ampm = ui_label(card, half, F14, c);
+            lv_obj_align(ampm, LV_ALIGN_RIGHT_MID, -16, 8);
         }
         wc_cards[wc_cards_n++] = (wc_card_t){.city = i, .day = day, .time = time, .half = ampm};
     }
 
-    lv_obj_t *head = ui_label(wc_list, wc_chosen ? "ADD A CITY" : "PICK A CITY", F16, C_DIM);
+    lv_obj_t *head = ui_label(wc_list, wc_chosen ? "ADD A CITY" : "PICK A CITY", F14, C_DIM);
     lv_obj_set_style_text_letter_space(head, 2, 0);
     lv_obj_set_style_margin_top(head, 10, 0);
     for (int i = 0; i < CITY_COUNT; i++) {
         if (wc_chosen & (1u << i)) continue;
-        lv_obj_t *row = ui_pill_btn(wc_list, CITIES[i].name, C_SURF, C_TEXT, world_toggle, (void *)(intptr_t)i);
-        lv_obj_set_width(row, 300);
+        lv_obj_t *row = ui_flat_btn(wc_list, CITIES[i].name, false, world_toggle, (void *)(intptr_t)i);
+        lv_obj_set_width(row, 308);
     }
     ui_list_refresh(wc_list);
     lv_obj_scroll_to_y(wc_list, keep, LV_ANIM_OFF);
@@ -282,8 +287,7 @@ static void day_build(void)
 
     char buf[40];
     snprintf(buf, sizeof(buf), "%s %d %s", days[weekday(cal_year, cal_month, cal_day)], cal_day, months[cal_month - 1]);
-    lv_obj_t *head = ui_label(list, buf, F20, lv_color_hex(MONTH_COLOR));
-    lv_obj_set_style_text_letter_space(head, 2, 0);
+    ui_page_header(list, "CALENDAR", buf);
 
     /* What the phone said about this day if it has answered; until then,
      * whatever the upcoming list already holds for it. */
@@ -346,7 +350,7 @@ static void calendar_build(void)
 {
     static const char *const months[12] = {"JANUARY", "FEBRUARY", "MARCH",     "APRIL",   "MAY",      "JUNE",
                                            "JULY",    "AUGUST",   "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"};
-    lv_color_t c = lv_color_hex(MONTH_COLOR);
+    lv_color_t c = ui_accent(), on_c = ui_on_accent();
     struct tm now;
     svc_localtime(&now);
     char buf[24];
@@ -380,7 +384,7 @@ static void calendar_build(void)
         bool today = this_month && d == now.tm_mday;
         lv_obj_t *box = ui_box(cal_grid, 36, 36);
         lv_obj_set_pos(box, col * 44 + 4, row * 37);
-        lv_obj_set_style_radius(box, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_radius(box, 0, 0);
         lv_obj_set_style_bg_color(box, today ? c : C_SURF2, 0);
         lv_obj_set_style_bg_opa(box, today ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_STATE_PRESSED);
@@ -388,12 +392,12 @@ static void calendar_build(void)
         lv_obj_set_ext_click_area(box, 3);
         lv_obj_add_event_cb(box, calendar_pick, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)d);
         snprintf(buf, sizeof(buf), "%d", d);
-        lv_obj_center(ui_label(box, buf, F20, today ? lv_color_black() : (col >= 5 ? C_DIM : C_TEXT)));
+        lv_obj_center(ui_label(box, buf, F20, today ? on_c : (col >= 5 ? C_DIM : C_TEXT)));
         if (busy & (1u << d)) {
             lv_obj_t *dot = ui_box(box, 5, 5);
             lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(dot, today ? lv_color_black() : c, 0);
+            lv_obj_set_style_radius(dot, 0, 0);
+            lv_obj_set_style_bg_color(dot, today ? on_c : c, 0);
             lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
             lv_obj_align(dot, LV_ALIGN_BOTTOM_MID, 0, -1);
         }
@@ -453,7 +457,7 @@ static void calendar_create(lv_obj_t *scr)
     cal_scr = scr, cal_page = NULL, cal_day = 0, cal_asked_month = 0, cal_waiting = false;
     lv_obj_add_event_cb(scr, calendar_closed, LV_EVENT_DELETE, NULL);
 
-    cal_title = ui_label(scr, "", F20, lv_color_hex(MONTH_COLOR));
+    cal_title = ui_label(scr, "", F16B, ui_accent());
     lv_obj_set_style_text_letter_space(cal_title, 2, 0);
     lv_obj_align(cal_title, LV_ALIGN_TOP_MID, 0, 54);
 
@@ -583,7 +587,7 @@ static void moon_create(lv_obj_t *scr)
     lv_obj_add_event_cb(mo_disc, moon_draw, LV_EVENT_DRAW_MAIN, NULL);
     mo_name = ui_label(scr, "", F24, C_TEXT);
     lv_obj_align(mo_name, LV_ALIGN_CENTER, 0, 76);
-    mo_lit = ui_label(scr, "", F20, lv_color_hex(MOON_COLOR));
+    mo_lit = ui_label(scr, "", F20, ui_accent());
     lv_obj_align(mo_lit, LV_ALIGN_CENTER, 0, 110);
     mo_next = ui_label(scr, "", F16, C_DIM);
     lv_obj_align(mo_next, LV_ALIGN_CENTER, 0, 142);

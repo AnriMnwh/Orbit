@@ -15,38 +15,57 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -69,43 +88,49 @@ class MainActivity : ComponentActivity() {
             it.copy(address = settings.watchAddress, steps = StepLog(settings.stepLog).recent(LocalDate.now(), 7))
         }
         LinkService.start(this, quick = true)
-        // Test builds only: "adb shell am start -n com.anari.orbit/.MainActivity --ez demo true" fills the
-        // screens with a made-up connected watch, so they can be looked at without one.
         if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) {
             Hub.state.value = demoWatch(intent.getIntExtra("accent", 0))
         }
         setContent {
             val watch by Hub.state.collectAsStateWithLifecycle()
-            // The app wears the colour chosen on the watch; before the watch has said, the one it wore last.
-            OrbitTheme(accent = watch.config?.accent ?: settings.accent) { OrbitApp(watch, settings) }
+            var themeMode by remember { mutableIntStateOf(settings.themeMode) }
+            OrbitTheme(accent = watch.config?.accent ?: settings.accent, themeMode = themeMode) {
+                OrbitApp(
+                    watch = watch,
+                    settings = settings,
+                    themeMode = themeMode,
+                    onToggleTheme = { next ->
+                        themeMode = next
+                        settings.themeMode = next
+                    },
+                )
+            }
         }
     }
 }
 
-/** A made-up watch with everything switched on, for looking at the screens in test builds. */
 private fun demoWatch(accent: Int) = WatchState(
     address = "00:00:00:00:00:00",
     connected = true,
     orbitLink = true,
-    firmware = "Orbit 1.0.0",
+    firmware = "Orbit 2.0.0",
     battery = 82,
-    track = "Night Drive",
-    artist = "Lumen Arcade",
+    track = "Low Tide",
+    artist = "Paper Lanterns",
     caps = Link.CAPS.toSet(),
-    config = WatchConfig(face = 3, accent = accent, alwaysOn = 1, clock24 = true),
-    weather = "11°, light rain",
+    config = WatchConfig(face = 0, accent = accent, alwaysOn = 1, clock24 = true),
+    weather = "18°, clear",
     nextEvent = "Band practice, Wed 19:00",
-    steps = listOf(5200, 8100, 3900, 11200, 6400, 7300, 2850).mapIndexed { i, n -> LocalDate.now().minusDays(6L - i) to n },
+    steps = listOf(5200, 8100, 3900, 11200, 6400, 7300, 3482).mapIndexed { i, n -> LocalDate.now().minusDays(6L - i) to n },
 )
 
-private enum class Tab(val label: String, val icon: Int) {
-    Home("Home", R.drawable.ic_home),
-    Alerts("Alerts", R.drawable.ic_alerts),
-    Photos("Photos", R.drawable.ic_photos),
-    Watch("Watch", R.drawable.ic_watch),
+private enum class Pivot(val label: String) {
+    Home("home"),
+    Alerts("alerts"),
+    Photos("photos"),
+    Watch("watch"),
 }
 
-/** What Android has and has not been allowed to do for the app. Re-read whenever the screen comes back. */
 data class Access(
     val bluetooth: Boolean,
     val statusNotification: Boolean,
@@ -132,12 +157,23 @@ data class Access(
 }
 
 @Composable
-private fun OrbitApp(watch: WatchState, settings: Settings) {
+private fun OrbitApp(
+    watch: WatchState,
+    settings: Settings,
+    themeMode: Int,
+    onToggleTheme: (Int) -> Unit,
+) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    val pagerState = rememberPagerState(pageCount = { Pivot.entries.size })
     var access by remember { mutableStateOf(Access.read(context)) }
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        1 -> true
+        2 -> false
+        else -> systemDark
+    }
 
     LifecycleResumeEffect(Unit) {
         access = Access.read(context)
@@ -152,82 +188,144 @@ private fun OrbitApp(watch: WatchState, settings: Settings) {
     val say: (String) -> Unit = { text -> scope.launch { messages.showSnackbar(text) } }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(messages) },
-        bottomBar = {
-            NavigationBar {
-                for (entry in Tab.entries) {
-                    NavigationBarItem(
-                        selected = tab == entry,
-                        onClick = { tab = entry },
-                        icon = { Icon(painterResource(entry.icon), contentDescription = null) },
-                        label = { Text(entry.label) },
+        topBar = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .padding(top = 14.dp),
+            ) {
+                // Top tracked uppercase kicker + quick Dark/Light toggle
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "ORBIT",
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.4.sp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        if (isDark) "LIGHT" else "DARK",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RectangleShape)
+                            .clickable { onToggleTheme(if (isDark) 2 else 1) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
+
+                // Authentic Windows Phone 8 / 10 giant lowercase horizontal Pivot header strip
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 24.dp, end = 48.dp, top = 4.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Pivot.entries.forEachIndexed { index, pivot ->
+                        val active = pagerState.currentPage == index
+                        Column(
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { scope.launch { pagerState.animateScrollToPage(index) } },
+                        ) {
+                            Text(
+                                pivot.label,
+                                fontFamily = Selawik,
+                                fontWeight = FontWeight.Light,
+                                fontSize = 42.sp,
+                                lineHeight = 46.sp,
+                                letterSpacing = (-1.0).sp,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.alpha(if (active) 1f else 0.34f),
+                            )
+                            Box(
+                                Modifier
+                                    .padding(top = 4.dp)
+                                    .width(if (active) 36.dp else 0.dp)
+                                    .height(3.dp)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
         },
     ) { bars ->
-        // Each tab keeps its own scroll position while it is the one showing.
-        key(tab) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize().padding(bars).navigationBarsPadding(),
+        ) { page ->
             Column(
                 Modifier
-                    .padding(bars)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(top = 16.dp, bottom = 32.dp),
+                    .padding(top = 12.dp, bottom = 40.dp),
             ) {
-                when (tab) {
-                    Tab.Home -> HomeTab(watch, access, settings, request, say)
-                    Tab.Alerts -> AlertsTab(watch, access, settings)
-                    Tab.Photos -> PhotosTab(watch)
-                    Tab.Watch -> WatchTab(watch, access, settings, request)
+                when (Pivot.entries[page]) {
+                    Pivot.Home -> HomeTab(watch, access, settings, request, say)
+                    Pivot.Alerts -> AlertsTab(watch, access, settings)
+                    Pivot.Photos -> PhotosTab(watch)
+                    Pivot.Watch -> WatchTab(watch, access, settings, request)
                 }
             }
         }
     }
 }
 
-// ------------------------------------------------------- shared small pieces
+// ------------------------------------------------------- Metro shared pieces
 
-/** The name of a tab at the top of its screen, with one line saying where things stand. */
+/** Optional subtitle line below the Pivot header for secondary context. */
 @Composable
 fun Heading(text: String, below: String = "") {
-    Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(text, style = MaterialTheme.typography.headlineLarge)
-        if (below.isNotEmpty()) {
-            Text(below, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    if (below.isNotEmpty()) {
+        Text(
+            below,
+            Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
-/** The label above a group, set as the watch sets its own: small capitals, spaced out, in the dim text colour. */
+/** Tracked uppercase Metro section kicker in the active accent colour. */
 @Composable
 fun Section(title: String) {
     Text(
         title.uppercase(),
-        Modifier.padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 10.dp),
-        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.6.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Modifier.padding(start = 24.dp, end = 24.dp, top = 26.dp, bottom = 10.dp),
+        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.0.sp),
+        color = MaterialTheme.colorScheme.primary,
     )
 }
 
-/** One rounded surface holding the rows that belong together, like a card on the watch. */
+/** Flat 0 dp Metro block with generous 24 dp horizontal screen margins. */
 @Composable
 fun Group(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(Modifier.padding(vertical = 8.dp), content = content)
-    }
+    Column(
+        Modifier
+            .padding(horizontal = 24.dp)
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer, RectangleShape)
+            .padding(vertical = 6.dp),
+        content = content,
+    )
 }
 
-/** A quieter line of explanation. Works inside a group or on the bare screen. */
 @Composable
 fun Note(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -236,12 +334,12 @@ fun Note(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun Line(title: String, why: String = "", trailing: @Composable () -> Unit) {
     Row(
-        Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             if (why.isNotEmpty()) {
                 Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -250,21 +348,96 @@ fun Line(title: String, why: String = "", trailing: @Composable () -> Unit) {
     }
 }
 
-/** Something Android must be asked for, with a button until it is granted. */
+/** Sharp 0 dp Windows Phone / Metro rectangular toggle switch. */
+@Composable
+fun MetroSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val bg = MaterialTheme.colorScheme.background
+
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .size(width = 52.dp, height = 24.dp)
+            .border(2.dp, if (checked) accent else dim, RectangleShape)
+            .background(bg, RectangleShape)
+            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
+            .semantics { contentDescription = if (checked) "On" else "Off" },
+    ) {
+        // Interior fill bar
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(4.dp)
+                .background(if (checked) accent else Color.Transparent, RectangleShape),
+        )
+        // Crisp rectangular thumb
+        Box(
+            Modifier
+                .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+                .width(12.dp)
+                .height(24.dp)
+                .background(ink, RectangleShape),
+        )
+    }
+}
+
+/** Sharp 0 dp Metro button: solid accent (primary) or 2 dp ink outline (secondary). */
+@Composable
+fun MetroButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = true,
+    enabled: Boolean = true,
+) {
+    if (primary) {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier,
+            shape = RectangleShape,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+        ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier,
+            shape = RectangleShape,
+            border = BorderStroke(
+                2.dp,
+                if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    }
+}
+
 @Composable
 fun Step(title: String, why: String, done: Boolean, action: String, onClick: () -> Unit) = Line(title, why) {
     if (done) {
-        Text("Done", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text("DONE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     } else {
-        FilledTonalButton(onClick) { Text(action) }
+        MetroButton(action, onClick = onClick, primary = false)
     }
 }
 
 @Composable
 fun SwitchLine(title: String, why: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
-    Line(title, why) { Switch(checked = on, onCheckedChange = onChange, enabled = enabled) }
+    Line(title, why) { MetroSwitch(checked = on, onCheckedChange = onChange, enabled = enabled) }
 
-/** Asks Android to find the watch. Only a device that calls itself exactly "Orbit" is offered. */
 fun pair(context: Context, show: (IntentSender) -> Unit, paired: (String) -> Unit, failed: (String) -> Unit) {
     val filter = BluetoothLeDeviceFilter.Builder()
         .setNamePattern(Pattern.compile("^Orbit$"))
@@ -277,7 +450,6 @@ fun pair(context: Context, show: (IntentSender) -> Unit, paired: (String) -> Uni
             override fun onAssociationPending(intentSender: IntentSender) = show(intentSender)
 
             override fun onAssociationCreated(associationInfo: AssociationInfo) {
-                // Android writes addresses in lower case; Bluetooth wants capitals.
                 val address = associationInfo.deviceMacAddress?.toString()?.uppercase()
                 if (address != null) paired(address) else failed("Android did not say which watch was chosen.")
             }

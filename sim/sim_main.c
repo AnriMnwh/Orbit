@@ -276,13 +276,16 @@ static void scenarios(void)
     settle();
 
     shot("01_face_digital");
+    set_face(FACE_MODULAR);
+    shot("01b_face_modular");
+    set_face(FACE_MINIMAL);
+    shot("01c_face_minimal");
     set_face(FACE_ANALOG);
     shot("02_face_analog");
     set_face(FACE_PHOTO);
     shot("03_face_photo");
     set_face(FACE_DIGITAL);
 
-    /* A running timer earns a chip on the watch face. */
     timer_start(272);
     sim_run(1200);
     shot("03b_face_ongoing");
@@ -291,37 +294,46 @@ static void scenarios(void)
     shell_home();
     settle();
 
-    /* Tiles to the right of the face, in their configured order. */
-    static const char *const tile_names[] = {"04_tile_activity", "04b_tile_weather", "04c_tile_timer"};
-    for (int i = 0; i < 3; i++) {
-        shell_show_tile(2 + i, 1);
-        settle();
-        shot(tile_names[i]);
-    }
-    shell_show_tile(1, 1);
+    /* WP8 / W10M Start Screen (Side button or swipe up from Lock Screen) */
+    shell_button(BTN_SIDE, PRESS_SHORT);
     settle();
-    shell_button(BTN_SIDE, PRESS_SHORT); /* side button opens the app list */
+    shot("04_start_tiles");
+    sim_swipe(233, 350, 233, 100, 260);
+    shot("04b_start_scrolled");
+
+    /* Swipe left from Start -> All Apps alphabetical list + [a][b][c] jump grid */
+    shell_show_tile(HOME_APPS_COL, HOME_APPS_ROW);
     settle();
-    shot("05_launcher");
+    shot("05_all_apps");
+    tap_text("a");
+    shot("05b_jump_grid");
+    tap_text("Cancel");
     sim_swipe(233, 330, 233, 110, 260);
-    shot("05b_launcher_scrolled");
-    shell_home();
+    shot("05c_all_apps_scrolled");
+
+    /* Action Center (swipe down from Lock Screen) */
+    shell_show_tile(HOME_FACE_COL, HOME_FACE_ROW);
+    settle();
+    shell_show_tile(HOME_ACTION_COL, HOME_ACTION_ROW);
+    settle();
+    shot("06_action_center");
+    tap_text("Expand");
+    shot("06b_action_expanded");
+    tap_text("Collapse");
+    shell_show_tile(HOME_FACE_COL, HOME_FACE_ROW);
     settle();
 
-    shell_show_tile(1, 0);
+    /* Light Theme showcase (Lock Screen + Start Live Tiles) */
+    CFG.theme_light = 1;
+    settings_changed();
     settle();
-    shot("06_quick");
-    shell_show_tile(1, 1);
+    shot("07_light_face");
+    shell_show_tile(HOME_START_COL, HOME_START_ROW);
     settle();
-    shell_show_tile(1, 2);
-    settle();
-    shot("07_notifications");
-    shell_show_tile(1, 1);
-    settle();
-    shell_show_tile(0, 1);
-    settle();
-    shot("08_glance");
-    shell_show_tile(1, 1);
+    shot("07b_light_start");
+    CFG.theme_light = 0;
+    settings_changed();
+    shell_show_tile(HOME_FACE_COL, HOME_FACE_ROW);
     settle();
 
     add_notif(4, "MESSAGES", "Alex Chen", "Are we still on for the hike on Saturday? I can drive.", 0);
@@ -496,11 +508,6 @@ static void scenarios(void)
     shot("49_calculator");
     shell_home();
     settle();
-    shell_show_tile(3, 1);
-    settle();
-    shot("50_tile_weather");
-    shell_show_tile(1, 1);
-    settle();
 
     /* The newer apps, one shot each. */
     static const char *const more[] = {"find", "sun", "exposure", "workout", "presenter"};
@@ -554,15 +561,6 @@ static void scenarios(void)
     settings_changed();
     sim_run(200);
     shell_home();
-    settle();
-    CFG.tiles[0] = TILE_AGENDA;
-    shell_rebuild_tiles();
-    settle();
-    shell_show_tile(0, 1);
-    settle();
-    shot("76_tile_agenda");
-    CFG.tiles[0] = TILE_MUSIC;
-    shell_rebuild_tiles();
     settle();
 
     S.link.peer = PEER_ANDROID, S.link.app = true;
@@ -640,7 +638,7 @@ static void scenarios(void)
     shell_back();
     sim_run(300);
     /* The last page adds a face; its button opens the gallery. */
-    lv_obj_t *add = show_text("Add Watch Face");
+    lv_obj_t *add = show_text("add face");
     shot("x24e_face_add");
     if (add) {
         lv_obj_t *plus = lv_obj_get_child(lv_obj_get_parent(add), 0);

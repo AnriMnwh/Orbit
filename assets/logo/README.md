@@ -1,81 +1,66 @@
-# The Orbit logo and look
+# The Orbit logo and Metro design language
 
 Everything in this folder except this note is written by
-`python tools/gen_logo.py --brand`. Change the numbers at the top of that
-script and run it again rather than editing the files.
+`python3 tools/gen_logo.py --brand`. Change the constants at the top of that
+script and run it again rather than editing the generated files.
 
 ## The mark
 
-A ring seen slightly from the side, thick where it is near and thin where it
-is far, with a small body sitting in a gap on its far side. It is an orbit,
-and it is also the round watch with its crown.
+A flat, square-capped 270° geometric ring in monochrome ink with a sharp
+diamond satellite sitting in its top-left gap in the active Metro accent. No
+gradients, no soft shadows.
 
 | File | Use |
 | --- | --- |
-| `orbit-mark.svg` | The mark on dark backgrounds |
-| `orbit-mark-on-light.svg` | The mark on light backgrounds (deeper colours) |
-| `orbit-mark-mono.svg` | One colour, for stamping or tinting |
-| `orbit-icon.svg` | The mark on its dark rounded square |
-| `orbit-lockup.svg`, `orbit-lockup-on-light.svg` | Mark with the name beside it |
+| `orbit-mark.svg` | The mark on pure black (`#000000`) |
+| `orbit-mark-on-light.svg` | The mark on pure white (`#FFFFFF`) |
+| `orbit-mark-mono.svg` | Single colour, for stamping or tinting |
+| `orbit-icon.svg` | Flat Metro square app icon |
+| `orbit-lockup.svg`, `orbit-lockup-on-light.svg` | Mark beside lowercase `orbit` in Selawik Light |
 | `png/orbit-icon-512.png` | App store icon |
-| `png/orbit-mark-1024.png`, `png/orbit-mark-on-light-1024.png` | Transparent pictures of the mark |
-| `png/orbit-lockup.png` | The lockup on dark |
-| `android/ic_launcher.xml` | Adaptive icon; goes in `res/mipmap-anydpi-v26/` |
-| `android/ic_launcher_foreground.xml`, `_background.xml`, `_monochrome.xml` | Its three layers; go in `res/drawable/` |
-| `android/ic_stat_orbit.xml` | White 24 dp mark for the status bar and notifications |
+| `png/orbit-mark-1024.png`, `png/orbit-mark-on-light-1024.png` | Transparent marks |
+| `png/orbit-lockup.png` | Dark lockup |
+| `android/ic_launcher.xml` | Adaptive icon (`res/mipmap-anydpi-v26/`) |
+| `android/ic_launcher_foreground.xml`, `_background.xml`, `_monochrome.xml` | Adaptive icon layers (`res/drawable/`) |
+| `android/ic_stat_orbit.xml` | White 24 dp status/notification icon |
 
-Keep clear space of at least the body's width around the mark. Do not
-recolour the ring and the body separately, rotate it, or put the coloured
-version on a mid-tone background: use the one-colour version there.
-
-On the watch the same mark is the boot screen, where the body circles the ring
-once and settles into its gap (`main/assets/gen/logo.c`, written by the same
-script without `--brand`).
+On the watch the same mark powers the boot screen via two compact A8 alpha
+masks (`main/assets/gen/logo.c`) tinted live to the active theme and accent.
 
 ## Colours
 
-| Name | Value | Where |
-| --- | --- | --- |
-| Ring, near side | `#7AB0FF` | Logo; on light `#2F6FE6` |
-| Ring, far side | `#C9B3FF` | Logo; on light `#7E5BE8` |
-| Body | `#FFB68C` | Logo; on light `#E87A33` |
-| Ink | `#0F1115` | Icon background, app's dark background |
-| Black | `#000000` | The watch's own background (its screen is AMOLED) |
-| Surface | `#212121` | Cards and chips |
-| Surface, raised | `#313131` | Buttons on a surface |
-| Line | `#424242` | Dividers, tracks |
-| Text | `#F1F3F4` | |
-| Text, dim | `#AEB3BB` | Secondary text |
-| Text, faint | `#62676F` | Hints, disabled |
-| Good / warn / bad | `#4ADE80` / `#FFC53D` / `#FF5D5D` | Status only |
+| Name | Dark | Light | Where |
+| --- | --- | --- | --- |
+| Ground | `#000000` | `#FFFFFF` | Watch (AMOLED), Android, Web |
+| Surface | `#141414` | `#F2F2F2` | Neutral Live Tiles, groups |
+| Surface, raised | `#222222` | `#E2E2E2` | Tracks, pressed states |
+| Line | `#333333` | `#CCCCCC` | 1 px hairline dividers |
+| Text | `#FFFFFF` | `#000000` | Primary typography |
+| Text, dim | `#9A9A9A` | `#555555` | Secondary copy |
+| Good / warn / bad | `#00A300` / `#F0A30A` / `#E51400` | same | Status only |
 
-The watch has six accent colours and the wearer picks one (Settings >
-Display, or `cfg` `accent` over the link). An app that wants to match the
-watch should take that one as its main colour:
+Orbit uses a **strict single user Metro accent** synced across Watch, Android,
+and Web (`Settings > Display`, or `cfg` `accent` over BLE):
 
-| 0 | 1 | 2 | 3 | 4 | 5 |
-| --- | --- | --- | --- | --- | --- |
-| sky `#A8C7FA` | mint `#A8DAB5` | rose `#FFB1C8` | violet `#D0BCFF` | peach `#FFB68C` | sun `#FDD663` |
+| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Magenta `#E6007E` | Orange `#FA6800` | Cyan `#1BA1E2` | Lime `#A4C400` | Cobalt `#0050EF` | Crimson `#E51400` | Teal `#00ABA9` | Amber `#F0A30A` |
 
-Each watch app also has one colour of its own, used for its icon and its main
-number or button and nowhere else: Agenda `#8AB4F8`, Calendar `#F28B82`, Music
-`#FF6B9A`, Phone `#4ADE9B`, Vision `#5CCFE6`, ZZZ `#FFD60A`, and so on (see
-the `*_COLOR` defines in `main/apps/`).
+Always-on Display (AoD) remains pure `#000000` in both Dark and Light themes.
 
-## Type
+## Typography
 
-Montserrat throughout (`assets/fonts/`, SIL Open Font License). Regular for
-text, weight 600 for the name and for titles. Small labels above a group are
-capitals at 16 px with 2 px of letter spacing in the dim text colour. Big
-numbers are Montserrat too: weight 640 over weight 260 on the digital face,
-weight 900 on the TV wall.
+**Selawik** (`assets/fonts/`, SIL Open Font License — Microsoft's open-source
+metric twin of Segoe UI) across Watch, Android, and Web:
 
-## Shapes
+- **Lowercase page & pivot headers**: Selawik Light (`start`, `apps`, `music`, `settings`).
+- **Tracked uppercase kickers**: Selawik Semibold (`ORBIT`, `NOW PLAYING`, `SETTINGS`).
+- **Sentence case body & rows**: Selawik Regular / Semibold.
 
-- Buttons are fully rounded pills, 56 px tall on the 466 px screen; icon
-  buttons are circles.
-- Cards have a 30 px corner radius on the surface colour, with 20 px of
-  padding. On a phone that is about 28 dp and 16 dp.
-- Icons sit on a 24 unit grid with a 2 unit round stroke.
-- Colour is spent sparingly: black or near-black ground, one accent, and at
-  most one extra hue per screen.
+## Geometry
+
+- Strict `0 px` / `0 dp` corners on tiles, cards, buttons, rectangular WP8/10
+  toggle switches, inputs, and linear progress bars.
+- Classic 2 px ringed circular icon buttons are reserved strictly for compact
+  Windows Phone App Bar transport/action buttons.
+- Icons sit on a 24-unit grid with flat square-capped geometric strokes.

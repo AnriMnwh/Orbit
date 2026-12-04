@@ -22,16 +22,17 @@ class OpenAi(private val key: String) {
 
     /** Speech to text. [wav] is a complete WAV file. */
     fun transcribe(model: String, wav: ByteArray): String {
+        val cleanModel = model.replace("\r", "").replace("\n", "")
         val boundary = "orbitboundary7d1c"
         val body = ByteArrayOutputStream()
         body.write(
-            ("--$boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n$model\r\n" +
+            ("--$boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n$cleanModel\r\n" +
                 "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"q.wav\"\r\n" +
                 "Content-Type: audio/wav\r\n\r\n").toByteArray(),
         )
         body.write(wav)
         body.write("\r\n--$boundary--\r\n".toByteArray())
-        val reply = post("/audio/transcriptions", "multipart/form-data; boundary=$boundary", body.toByteArray(), 30_000)
+        val reply = post("/audio/transcriptions", "multipart/form-data; boundary=$boundary", body.toByteArray(), 30_000, MAX_JSON_BYTES)
         return JSONObject(String(reply, Charsets.UTF_8)).optString("text").trim()
             .ifEmpty { throw Failure("I didn't catch that") }
     }
@@ -40,7 +41,7 @@ class OpenAi(private val key: String) {
     fun chat(model: String, messages: JSONArray, tools: JSONArray?): JSONObject {
         val request = JSONObject().put("model", model).put("messages", messages).put("max_completion_tokens", 400)
         if (tools != null && tools.length() > 0) request.put("tools", tools)
-        val reply = JSONObject(String(post("/chat/completions", "application/json", request.toString().toByteArray(), 40_000), Charsets.UTF_8))
+        val reply = JSONObject(String(post("/chat/completions", "application/json", request.toString().toByteArray(), 40_000, MAX_JSON_BYTES), Charsets.UTF_8))
         return reply.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
             ?: throw Failure("The assistant had no answer")
     }
@@ -48,10 +49,11 @@ class OpenAi(private val key: String) {
     /** Text to speech: raw 24 kHz mono 16-bit sound. */
     fun speech(model: String, voice: String, text: String): ByteArray {
         val request = JSONObject().put("model", model).put("voice", voice).put("input", text).put("response_format", "pcm")
-        return post("/audio/speech", "application/json", request.toString().toByteArray(), 30_000)
+        return post("/audio/speech", "application/json", request.toString().toByteArray(), 30_000, MAX_SPEECH_BYTES)
     }
 
-    private fun post(path: String, contentType: String, body: ByteArray, timeoutMs: Int): ByteArray {
+    private fun post(path: String, contentType: String, body: ByteArray, timeoutMs: Int, maxResponseBytes: Int): ByteArray {
+        if (key.any { it == '\r' || it == '\n' }) throw Failure("Invalid API key format")
         val connection = URL(API + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -64,7 +66,19 @@ class OpenAi(private val key: String) {
             connection.outputStream.use { it.write(body) }
             val status = connection.responseCode
             if (status != 200) throw Failure(explain(status))
-            return connection.inputStream.use { it.readBytes() }
+            return connection.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxResponseBytes) throw Failure("Reply was too large")
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
         } catch (e: IOException) {
             throw Failure("The phone could not reach OpenAI")
         } finally {
@@ -81,5 +95,7 @@ class OpenAi(private val key: String) {
 
     private companion object {
         const val API = "https://api.openai.com/v1"
+        const val MAX_JSON_BYTES = 512 * 1024
+        const val MAX_SPEECH_BYTES = 2 * 1024 * 1024
     }
 }

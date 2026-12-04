@@ -21,6 +21,7 @@ import android.media.RingtoneManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import com.anari.orbit.link.Link
 import com.anari.orbit.link.Messages
@@ -191,7 +192,11 @@ class LinkService : Service(), WatchLink.Events {
                 val both = (0 until (caps?.length() ?: 0)).map { caps!!.optString(it) }.filter { it in Link.CAPS }.toSet()
                 val art = json.optJSONObject("art")
                 media.artSpec = if ("art" in both && art != null && link.hasBulk) {
-                    MediaRelay.ArtSpec(art.optInt("w", 240), art.optInt("h", 240), art.optInt("max", 20000))
+                    MediaRelay.ArtSpec(
+                        art.optInt("w", 240).coerceIn(64, 512),
+                        art.optInt("h", 240).coerceIn(64, 512),
+                        art.optInt("max", 20000).coerceIn(1024, 65536),
+                    )
                 } else {
                     null
                 }
@@ -225,7 +230,7 @@ class LinkService : Service(), WatchLink.Events {
                 val ready = OtaReady(
                     ip = json.optString("ip"),
                     pin = json.optString("pin"),
-                    expiresAtMs = System.currentTimeMillis() + windowMs,
+                    expiresAtMs = SystemClock.elapsedRealtime() + windowMs,
                 )
                 Hub.state.update { it.copy(ota = ready) }
             }

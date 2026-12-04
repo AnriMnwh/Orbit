@@ -15,6 +15,7 @@
  *
  * Written against the protocol document; never run against the app.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -276,7 +277,8 @@ static bool rx_begin(rx_t *rx, cJSON *msg, size_t min, size_t max)
     cJSON *key = cJSON_GetObjectItem(msg, "key"), *len = cJSON_GetObjectItem(msg, "len"), *crc = cJSON_GetObjectItem(msg, "crc");
     rx_drop(rx);
     key_copy(rx->key, cJSON_IsString(key) ? key->valuestring : "");
-    rx->len = cJSON_IsNumber(len) && len->valuedouble > 0 ? (size_t)len->valuedouble : 0;
+    double dlen = cJSON_IsNumber(len) ? len->valuedouble : 0.0;
+    rx->len = (isfinite(dlen) && dlen >= (double)min && dlen <= (double)max) ? (size_t)dlen : 0;
     rx->crc = cJSON_IsString(crc) ? (uint32_t)strtoul(crc->valuestring, NULL, 16) : 0;
     rx->got = 0, rx->seq = 0;
     if (rx->len >= min && rx->len <= max) rx->buf = heap_caps_malloc(rx->len, MALLOC_CAP_SPIRAM);
@@ -410,7 +412,8 @@ static void speech_begin(cJSON *msg)
 {
     cJSON *len = cJSON_GetObjectItem(msg, "len"), *rate = cJSON_GetObjectItem(msg, "rate");
     free(speech);
-    speech_bytes = cJSON_IsNumber(len) && len->valuedouble > 0 ? (size_t)len->valuedouble : 0;
+    double dlen = cJSON_IsNumber(len) ? len->valuedouble : 0.0;
+    speech_bytes = (isfinite(dlen) && dlen > 0.0 && dlen <= (double)SPEECH_MAX) ? (size_t)dlen : 0;
     speech_rate = cJSON_IsNumber(rate) && rate->valueint >= 8000 && rate->valueint <= 48000 ? rate->valueint : 16000;
     speech_got = 0, speech_samples = 0, speech_seq = 0;
     /* every byte holds at most two samples */
@@ -575,6 +578,7 @@ static void send_question(const int16_t *pcm, size_t samples)
     gb_send_wait("{\"t\":\"agent\",\"n\":\"start\",\"rate\":16000,\"codec\":\"ima\"}");
     /* Each frame: kind, sequence, the coder's state, then two samples a byte. */
     size_t room = (size_t)ble_payload();
+    if (room < 10) room = 20;
     if (room > sizeof(frame)) room = sizeof(frame);
     size_t per_frame = (room - 6) * 2;
     adpcm_t s = {0, 0};

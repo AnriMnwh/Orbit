@@ -27,7 +27,10 @@ object OtaUpdater {
         if (name == "orbit.local") return true
         val parts = name.split('.')
         if (parts.size != 4) return false
-        val octets = parts.map { p -> if (p.isEmpty() || p.length > 3) return false else p.toIntOrNull() ?: return false }
+        val octets = parts.map { p ->
+            if (p.isEmpty() || p.length > 3 || (p.length > 1 && p[0] == '0')) return false
+            p.toIntOrNull() ?: return false
+        }
         if (octets.any { it !in 0..255 }) return false
         return octets[0] == 10 ||
             (octets[0] == 192 && octets[1] == 168) ||
@@ -54,7 +57,12 @@ object OtaUpdater {
             require(isLocalHost(cleanHost)) { "Host must be a local address (e.g. orbit.local or 192.168.x.x)." }
             require(cleanPin.length == 6 && cleanPin.all(Char::isDigit)) { "Enter the 6-digit PIN shown on the watch." }
 
-            val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            var size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            if (size <= 0L) {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) size = c.getLong(0)
+                }
+            }
             require(size in MIN_BYTES..MAX_BYTES) { "File size does not look like an Orbit firmware image." }
 
             context.contentResolver.openInputStream(uri)?.use { input ->

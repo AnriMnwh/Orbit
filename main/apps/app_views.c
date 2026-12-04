@@ -75,7 +75,7 @@ static void photos_create(lv_obj_t *scr)
     lv_obj_add_event_cb(ph_img, photos_tap, LV_EVENT_CLICKED, NULL);
 
     ph_empty = ui_box(scr, SCR, SCR);
-    lv_obj_align(ui_icon(ph_empty, &ic_image_48, lv_color_hex(PHOTOS_COLOR)), LV_ALIGN_TOP_MID, 0, 92);
+    lv_obj_align(ui_icon(ph_empty, &ic_image_48, ui_accent()), LV_ALIGN_TOP_MID, 0, 92);
     lv_obj_t *t = ui_label(ph_empty, "No photos yet", F28, C_TEXT);
     lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 156);
     lv_obj_t *h = ui_label(ph_empty,
@@ -84,18 +84,18 @@ static void photos_create(lv_obj_t *scr)
     lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 204);
 
-    /* Controls float over the picture on a dark pill. */
-    ph_bar = ui_box(scr, 232, 76);
-    lv_obj_set_style_radius(ph_bar, 38, 0);
+    /* Sharp 0px Metro command bar over the photo. */
+    ph_bar = ui_box(scr, 232, 68);
+    lv_obj_set_style_radius(ph_bar, 0, 0);
     lv_obj_set_style_bg_color(ph_bar, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(ph_bar, 170, 0);
-    lv_obj_align(ph_bar, LV_ALIGN_BOTTOM_MID, 0, -40);
-    lv_obj_t *face = ui_round_btn(ph_bar, 60, C_SURF2, &ic_clock_28, C_TEXT, photos_use_face, NULL);
-    lv_obj_align(face, LV_ALIGN_LEFT_MID, 8, 0);
-    ph_count = ui_label(ph_bar, "", F20, C_TEXT);
+    lv_obj_set_style_bg_opa(ph_bar, 190, 0);
+    lv_obj_align(ph_bar, LV_ALIGN_BOTTOM_MID, 0, -44);
+    lv_obj_t *face = ui_ring_btn(ph_bar, 50, &ic_clock_28, lv_color_white(), photos_use_face, NULL);
+    lv_obj_align(face, LV_ALIGN_LEFT_MID, 12, 0);
+    ph_count = ui_label(ph_bar, "", F20, lv_color_white());
     lv_obj_center(ph_count);
-    lv_obj_t *aod = ui_round_btn(ph_bar, 60, C_SURF2, &ic_moon_28, C_TEXT, photos_use_aod, NULL);
-    lv_obj_align(aod, LV_ALIGN_RIGHT_MID, -8, 0);
+    lv_obj_t *aod = ui_ring_btn(ph_bar, 50, &ic_moon_28, lv_color_white(), photos_use_aod, NULL);
+    lv_obj_align(aod, LV_ALIGN_RIGHT_MID, -12, 0);
 
     bus_watch(scr, photos_event, NULL);
     photos_paint();
@@ -246,15 +246,15 @@ static void camera_closed(lv_event_t *e)
 
 static void camera_create(lv_obj_t *scr)
 {
-    lv_color_t c = lv_color_hex(CAMERA_COLOR);
+    lv_color_t c = ui_accent();
     c_countdown = 0;
 
     c_top = ui_label_fit(scr, "", F24, C_TEXT, 300);
-    lv_obj_align(c_top, LV_ALIGN_TOP_MID, 0, 52);
+    lv_obj_align(c_top, LV_ALIGN_TOP_MID, 0, 62);
     c_sub = ui_label(scr, "", F16, C_DIM);
     lv_obj_set_width(c_sub, 320);
     lv_obj_set_style_text_align(c_sub, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(c_sub, LV_ALIGN_TOP_MID, 0, 88);
+    lv_obj_align(c_sub, LV_ALIGN_TOP_MID, 0, 96);
 
     /* Shutter: a white disc inside a ring, like the real thing. */
     c_shutter = ui_round_btn(scr, 168, lv_color_black(), NULL, C_TEXT, camera_shutter, NULL);
@@ -331,8 +331,11 @@ static void maps_info(void)
     if (!S.gps.fix) snprintf(buf, sizeof(buf), "Waiting for phone location");
     else snprintf(buf, sizeof(buf), "%.1f km/h", (double)S.gps.speed_kmh);
     lv_label_set_text(mp_info, buf);
-    lv_obj_set_style_bg_color(mp_follow_btn, mp_follow ? lv_color_hex(MAPS_COLOR) : C_SURF2, 0);
-    ui_icon_set(ui_btn_icon(mp_follow_btn), NULL, mp_follow ? lv_color_black() : C_TEXT);
+    lv_color_t acc = ui_accent();
+    lv_obj_set_style_bg_color(mp_follow_btn, acc, 0);
+    lv_obj_set_style_bg_opa(mp_follow_btn, mp_follow ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(mp_follow_btn, mp_follow ? acc : lv_color_white(), 0);
+    ui_icon_set(ui_btn_icon(mp_follow_btn), NULL, mp_follow ? ui_on_accent() : lv_color_white());
 }
 
 static void maps_draw(lv_event_t *e)
@@ -477,20 +480,20 @@ static void maps_create(lv_obj_t *scr)
     mp_follow_btn = ui_round_btn(scr, 60, C_SURF2, &ic_target_28, C_TEXT, maps_recentre, NULL);
     lv_obj_align(mp_follow_btn, LV_ALIGN_BOTTOM_MID, 0, -76);
 
-    mp_info = ui_label(scr, "", F16, C_TEXT);
+    mp_info = ui_label(scr, "", F16, lv_color_white());
     lv_obj_set_style_bg_color(mp_info, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(mp_info, 190, 0);
     lv_obj_set_style_pad_hor(mp_info, 14, 0);
     lv_obj_set_style_pad_ver(mp_info, 6, 0);
-    lv_obj_set_style_radius(mp_info, 16, 0);
+    lv_obj_set_style_radius(mp_info, 0, 0);
     lv_obj_align(mp_info, LV_ALIGN_BOTTOM_MID, 0, -30);
 
     /* Required credit for the map data. */
-    lv_obj_t *credit = ui_label(scr, "(c) OpenStreetMap", F14, C_DIM);
+    lv_obj_t *credit = ui_label(scr, "(c) OpenStreetMap", F14, lv_color_hex(0xCCCCCC));
     lv_obj_set_style_bg_color(credit, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(credit, 170, 0);
     lv_obj_set_style_pad_hor(credit, 8, 0);
-    lv_obj_set_style_radius(credit, 8, 0);
+    lv_obj_set_style_radius(credit, 0, 0);
     lv_obj_align(credit, LV_ALIGN_TOP_MID, 0, 22);
 
     lv_obj_add_event_cb(scr, maps_closed, LV_EVENT_DELETE, NULL);
