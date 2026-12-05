@@ -31,24 +31,36 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FirmwareUpdate(watch: WatchState) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
-    val ota = watch.ota?.takeIf { SystemClock.elapsedRealtime() < it.expiresAtMs }
+    val otaState by Hub.otaProgress.collectAsStateWithLifecycle()
+    var otaExpired by remember(watch.ota) { mutableStateOf(false) }
+    LaunchedEffect(watch.ota) {
+        val ready = watch.ota ?: return@LaunchedEffect
+        val remaining = ready.expiresAtMs - SystemClock.elapsedRealtime()
+        if (remaining <= 0L) {
+            otaExpired = true
+        } else {
+            delay(remaining)
+            otaExpired = true
+        }
+    }
+    val ota = watch.ota?.takeIf { !otaExpired && SystemClock.elapsedRealtime() < it.expiresAtMs }
 
     var host by remember { mutableStateOf("orbit.local") }
     var pin by remember { mutableStateOf("") }
     var manual by remember { mutableStateOf(false) }
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
     var pickedName by remember { mutableStateOf("") }
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var statusMsg by remember { mutableStateOf("") }
-    var isError by remember { mutableStateOf(false) }
 
     LaunchedEffect(ota) {
         if (ota != null) {
@@ -60,9 +72,8 @@ internal fun FirmwareUpdate(watch: WatchState) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             pickedUri = uri
-            statusMsg = ""
-            isError = false
-            scope.launch { pickedName = withContext(Dispatchers.IO) { OtaUpdater.fileName(context, uri) } }
+            Hub.otaProgress.value = OtaProgress()
+            scope.launch { pickedName = withContext(Dispatchers.IO) { OtaUpdater.fileName(appContext, uri) } }
         }
     }
 
@@ -89,7 +100,7 @@ internal fun FirmwareUpdate(watch: WatchState) {
             MetroButton(
                 text = if (pickedName.isEmpty()) "Choose .bin file" else pickedName.take(22),
                 primary = false,
-                enabled = progress == null,
+                enabled = otaState.progress == null,
                 onClick = { picker.launch(arrayOf("*/*")) },
             )
             TextButton(onClick = { manual = !manual }) {
@@ -118,7 +129,7 @@ internal fun FirmwareUpdate(watch: WatchState) {
             )
         }
 
-        progress?.let { p ->
+        otaState.progress?.let { p ->
             LinearProgressIndicator(
                 progress = { p },
                 modifier = Modifier.fillMaxWidth().height(4.dp),
@@ -127,33 +138,36 @@ internal fun FirmwareUpdate(watch: WatchState) {
             )
         }
 
-        if (statusMsg.isNotEmpty()) {
+        if (otaState.status.isNotEmpty()) {
             Text(
-                statusMsg,
-                color = if (isError) MaterialTheme.colorScheme.error else Brand.Good,
+                otaState.status,
+                color = if (otaState.isError) MaterialTheme.colorScheme.error else Brand.Good,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
 
-        val canInstall = pickedUri != null && progress == null && OtaUpdater.isLocalHost(host) && pin.length == 6
+        val canInstall = pickedUri != null && otaState.progress == null && OtaUpdater.isLocalHost(host) && pin.length == 6
         MetroButton(
-            text = if (progress != null) "Installing…" else "Install firmware",
+            text = if (otaState.progress != null) "Installing…" else "Install firmware",
             primary = true,
             enabled = canInstall,
             onClick = {
                 val uri = pickedUri ?: return@MetroButton
-                progress = 0f
-                statusMsg = "Uploading firmware…"
-                isError = false
-                scope.launch {
-                    val result = OtaUpdater.upload(context, uri, host, pin) { progress = it }
-                    progress = null
+                val targetHost = host
+                val targetPin = pin
+                Hub.otaProgress.value = OtaProgress(progress = 0f, status = "Uploading firmware…", isError = false)
+                Hub.appScope.launch {
+                    val result = OtaUpdater.upload(appContext, uri, targetHost, targetPin) { p ->
+                        Hub.otaProgress.value = OtaProgress(progress = p, status = "Uploading firmware…", isError = false)
+                    }
                     result.onSuccess {
-                        statusMsg = "Installed! The watch is restarting."
-                        isError = false
+                        Hub.otaProgress.value = OtaProgress(progress = null, status = "Installed! The watch is restarting.", isError = false)
                     }.onFailure { err ->
-                        statusMsg = "Update failed: ${err.message ?: "unknown error"}"
-                        isError = true
+                        Hub.otaProgress.value = OtaProgress(
+                            progress = null,
+                            status = "Update failed: ${err.message ?: "unknown error"}",
+                            isError = true,
+                        )
                     }
                 }
             },

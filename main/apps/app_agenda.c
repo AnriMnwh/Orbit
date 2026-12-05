@@ -10,14 +10,14 @@ static struct tm local_of(time_t utc, bool all_day)
 {
     time_t t = utc + (all_day ? 0 : (time_t)CFG.tz_minutes * 60);
     struct tm out = {0};
-    struct tm *p = gmtime(&t);
-    if (p) out = *p;
+    gmtime_r(&t, &out);
     return out;
 }
 
 static long day_of(time_t utc, bool all_day)
 {
-    return (long)((utc + (all_day ? 0 : (time_t)CFG.tz_minutes * 60)) / 86400);
+    long long s = (long long)utc + (all_day ? 0LL : (long long)CFG.tz_minutes * 60LL);
+    return (long)(s >= 0 ? s / 86400LL : (s - 86399LL) / 86400LL);
 }
 
 static bool is_over(const agenda_item_t *it, time_t now)

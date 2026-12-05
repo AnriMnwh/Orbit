@@ -107,6 +107,8 @@ static void poll_state(void)
     if (memcmp(&before, &state, sizeof(state)) != 0) publish(CAM_READY, NULL);
 }
 
+static volatile bool cancel_link;
+
 static void link_up(void)
 {
     char ssid[33], pass[65];
@@ -116,9 +118,12 @@ static void link_up(void)
     }
     net_secret_get("cam_pass", pass, sizeof(pass));
     publish(CAM_CONNECTING, "Joining the camera's Wi-Fi");
-    if (!net_join_camera(ssid, pass)) {
+    bool joined = net_join_camera(ssid, pass, &cancel_link);
+    secure_zero(pass, sizeof(pass));
+    secure_zero(ssid, sizeof(ssid));
+    if (!joined) {
         net_leave_camera();
-        publish(CAM_ERROR, "Camera Wi-Fi not found. Is Remote Shooting on?");
+        publish(cancel_link ? CAM_OFF : CAM_ERROR, cancel_link ? NULL : "Camera Wi-Fi not found. Is Remote Shooting on?");
         return;
     }
 
@@ -133,13 +138,13 @@ static void link_up(void)
      * time, so keep trying for a while. */
     publish(CAM_CONNECTING, "Accept the connection on the camera");
     bool ok = false;
-    for (int i = 0; i < 20 && !ok; i++) {
+    for (int i = 0; i < 20 && !ok && !cancel_link; i++) {
         ok = cgi("mode=accctrl&type=req_acc&value=4D454930-0100-1000-8001-024F52424954&value2=Orbit", NULL);
-        if (!ok) vTaskDelay(pdMS_TO_TICKS(1000));
+        for (int s = 0; s < 5 && !ok && !cancel_link; s++) vTaskDelay(pdMS_TO_TICKS(200));
     }
-    if (!ok) {
+    if (!ok || cancel_link) {
         net_leave_camera();
-        publish(CAM_ERROR, "The camera did not accept the watch");
+        publish(cancel_link ? CAM_OFF : CAM_ERROR, cancel_link ? NULL : "The camera did not accept the watch");
         return;
     }
     cgi("mode=camcmd&value=recmode", NULL);
@@ -195,6 +200,7 @@ void svc_camera_link(bool on)
     /* The worker only exists once the Camera app has been used, so its stack
      * costs nothing on days the camera stays in the bag. */
     static bool started;
+    cancel_link = !on;
     if (on && jobs && !started) started = xTaskCreate(task, "lumix", 6144, NULL, 4, NULL) == pdPASS;
     int job = on ? JOB_LINK : JOB_UNLINK;
     if (jobs && started && xQueueSend(jobs, &job, pdMS_TO_TICKS(50)) != pdTRUE) ESP_LOGW(TAG, "camera busy, dropped link request");

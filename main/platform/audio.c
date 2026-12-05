@@ -72,18 +72,26 @@ static float peak_of(const int16_t *s, size_t n, size_t step)
     return f > 1 ? 1 : f;
 }
 
+static volatile uint32_t stop_gen;
+
 void audio_stop(void)
 {
+    stop_gen++;
     stop_flag = true;
 }
 
 void audio_play(const int16_t *pcm, size_t samples, int rate)
 {
     if (!bus_lock || recording) return;
+    uint32_t gen = stop_gen;
     xSemaphoreTake(bus_lock, portMAX_DELAY);
+    if (stop_gen != gen) {
+        xSemaphoreGive(bus_lock);
+        return;
+    }
     stop_flag = false;
     if (bus_open(rate)) {
-        for (size_t off = 0; off < samples && !stop_flag; off += CHUNK) {
+        for (size_t off = 0; off < samples && !stop_flag && stop_gen == gen; off += CHUNK) {
             size_t n = samples - off < CHUNK ? samples - off : CHUNK;
             for (size_t i = 0; i < n; i++) bus_stereo[2 * i] = bus_stereo[2 * i + 1] = pcm[off + i];
             level = peak_of(pcm + off, n, 4);

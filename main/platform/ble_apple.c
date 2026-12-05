@@ -112,6 +112,7 @@ static void post(msg_t *m)
 
 static int wrote(uint16_t c, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
 {
+    if (c != conn) return 0;
     if (arg) advance(); /* only setup writes carry the flag */
     return 0;
 }
@@ -129,6 +130,7 @@ static void subscribe(uint16_t value_handle)
 
 static int found_svc(uint16_t c, const struct ble_gatt_error *err, const struct ble_gatt_svc *svc, void *arg)
 {
+    if (c != conn) return 0;
     if (err->status == 0 && svc) {
         svc_start = svc->start_handle, svc_end = svc->end_handle;
         return 0;
@@ -139,6 +141,7 @@ static int found_svc(uint16_t c, const struct ble_gatt_error *err, const struct 
 
 static int found_chr(uint16_t c, const struct ble_gatt_error *err, const struct ble_gatt_chr *chr, void *arg)
 {
+    if (c != conn) return 0;
     if (err->status == 0 && chr) {
         const ble_uuid_t *u = &chr->uuid.u;
         if (ble_uuid_cmp(u, &U_SOURCE.u) == 0) h_source = chr->val_handle;
@@ -167,6 +170,7 @@ static void find_chrs(void)
 
 static int read_done(uint16_t c, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
 {
+    if (c != conn) return 0;
     uint8_t b[10] = {0};
     uint16_t len = 0;
     if (err->status == 0 && attr) ble_hs_mbuf_to_flat(attr->om, b, sizeof(b), &len);

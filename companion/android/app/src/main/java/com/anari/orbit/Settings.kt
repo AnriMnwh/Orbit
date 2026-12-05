@@ -7,8 +7,13 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
 import com.anari.orbit.link.WatchConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.time.LocalDate
 import javax.crypto.Cipher
@@ -17,6 +22,12 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 data class OtaReady(val ip: String, val pin: String, val expiresAtMs: Long)
+
+data class OtaProgress(
+    val progress: Float? = null,
+    val status: String = "",
+    val isError: Boolean = false,
+)
 
 /** What the setup screen shows. Written by the services, read by the screen. */
 data class WatchState(
@@ -47,6 +58,9 @@ data class WatchState(
 /** The one place the app's parts find each other. They all live in one process. */
 object Hub {
     val state = MutableStateFlow(WatchState())
+    val otaProgress = MutableStateFlow(OtaProgress())
+    val seenAppsVersion = MutableStateFlow(0)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile var service: LinkService? = null
     @Volatile var notifications: NotificationRelay? = null
@@ -107,9 +121,12 @@ class Settings(context: Context) {
     }
 
     fun noteApp(packageName: String, label: String) {
-        val seen = seenApps()
-        if (seen[packageName] == label || seen.size >= 200) return
-        prefs.edit { putString("seen_apps", JSONObject(seen + (packageName to label)).toString()) }
+        synchronized(seenLock) {
+            val seen = seenApps()
+            if (seen[packageName] == label || seen.size >= 200) return
+            prefs.edit { putString("seen_apps", JSONObject(seen + (packageName to label)).toString()) }
+        }
+        Hub.seenAppsVersion.update { it + 1 }
     }
 
     // ---- things the phone looks up for the watch
@@ -139,6 +156,7 @@ class Settings(context: Context) {
         set(value) = prefs.edit { putString("step_log", value) }
 
     companion object {
+        private val seenLock = Any()
         val DEFAULT_REPLIES = listOf("OK", "On my way", "Can't talk now", "Call you later", "Thanks")
     }
 }
@@ -165,10 +183,25 @@ private object Secrets {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
+    private fun resetKey() = synchronized(this) {
+        cached = null
+        runCatching {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS)
+        }
+    }
+
     fun seal(plain: String): String {
-        val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val sealed = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(cipher.iv + sealed, Base64.NO_WRAP)
+        val bytes = plain.toByteArray(Charsets.UTF_8)
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key()) }
+            Base64.encodeToString(cipher.iv + cipher.doFinal(bytes), Base64.NO_WRAP)
+        } catch (e: GeneralSecurityException) {
+            // Keystore invalidated (e.g. lock screen changed): regenerate alias once and retry.
+            resetKey()
+            val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key()) }
+            Base64.encodeToString(cipher.iv + cipher.doFinal(bytes), Base64.NO_WRAP)
+        }
     }
 
     /** Null when the stored value cannot be read back (the phone's keystore was reset, say). */

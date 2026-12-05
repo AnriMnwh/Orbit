@@ -53,19 +53,31 @@ static void find_tap(lv_event_t *e)
     find_paint();
 }
 
+static lv_obj_t *fp_scr;
+
+static void find_event(evt_t e, void *data, void *user)
+{
+    LV_UNUSED(data);
+    LV_UNUSED(user);
+    if (e == EVT_LINK) find_paint();
+}
+
 static void find_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != fp_scr) return;
+    fp_scr = NULL;
     if (fp_ringing) svc_find_phone(false);
     fp_ringing = false;
 }
 
 static void find_create(lv_obj_t *scr)
 {
+    fp_scr = scr;
     fp_btn = ui_round_btn(scr, 170, C_SURF2, &ic_target_48, C_TEXT, find_tap, NULL);
     lv_obj_align(fp_btn, LV_ALIGN_CENTER, 0, -30);
     fp_text = caption(scr, "", 100);
     lv_obj_add_event_cb(scr, find_closed, LV_EVENT_DELETE, NULL);
+    bus_watch(scr, find_event, NULL);
     find_paint();
 }
 
@@ -118,6 +130,12 @@ static void sun_create(lv_obj_t *scr)
         return;
     }
     if (S.gps.fix) svc_kv_save("place", place, sizeof(place));
+
+    if (!svc_time_valid()) {
+        lv_obj_align(ui_label(scr, "Time not set", F28, C_TEXT), LV_ALIGN_CENTER, 0, -30);
+        caption(scr, "Connect Wi-Fi or your phone to sync the clock first.", 40);
+        return;
+    }
 
     struct tm now;
     svc_localtime(&now);
@@ -280,7 +298,7 @@ const app_t app_workout = {
 /* -------------------------------------------------------------- presenter */
 
 #define SLIDE_COLOR 0x58B6FF
-static lv_obj_t *pr_time, *pr_state;
+static lv_obj_t *pr_scr, *pr_time, *pr_state;
 static uint32_t pr_start;
 static bool pr_keys_here;
 
@@ -302,13 +320,15 @@ static void presenter_key(lv_event_t *e)
 
 static void presenter_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != pr_scr) return;
+    pr_scr = NULL;
     if (pr_keys_here) svc_link_keys_mode(false);
     pr_keys_here = false;
 }
 
 static void presenter_create(lv_obj_t *scr)
 {
+    pr_scr = scr;
     lv_color_t c = ui_accent();
     pr_start = svc_millis();
     pr_state = ui_label_fit(scr, "", F14, C_DIM, 240);

@@ -246,6 +246,8 @@ static void qr(const char *payload, int y)
     lv_obj_center(code);
 }
 
+static bool phone_web_stopped;
+
 static void hotspot_toggle(lv_event_t *e)
 {
     LV_UNUSED(e);
@@ -253,15 +255,22 @@ static void hotspot_toggle(lv_event_t *e)
         svc_wifi_setup_mode(false);
         svc_web_enable(false);
     } else {
+        phone_web_stopped = false;
         svc_web_enable(true);
         svc_wifi_setup_mode(true);
     }
 }
 
-static void web_stop(lv_event_t *e)
+static void web_toggle(lv_event_t *e)
 {
     LV_UNUSED(e);
-    svc_web_enable(false);
+    if (S.wifi.web_active) {
+        phone_web_stopped = true;
+        svc_web_enable(false);
+    } else {
+        phone_web_stopped = false;
+        svc_web_enable(true);
+    }
 }
 
 /* The phone route: a QR code that opens the setup page, where photos, keys,
@@ -271,27 +280,40 @@ void st_phone_page(void)
     char buf[112];
     st_free_title("SET UP FROM PHONE", 34);
     if (S.wifi.setup_mode) {
-        if (!S.wifi.web_active) svc_web_enable(true);
+        if (!S.wifi.web_active && !phone_web_stopped) svc_web_enable(true);
         /* Phones offer to join the network in this code; the page then opens by itself. */
         snprintf(buf, sizeof(buf), "WIFI:T:WPA;S:Orbit-Setup;P:%s;;", S.wifi.setup_pass);
         qr(buf, 64);
         st_free_text("Scan to join Orbit-Setup", F20, C_TEXT, 240);
-        snprintf(buf, sizeof(buf), "Pass %s  " LV_SYMBOL_BULLET "  PIN %s", S.wifi.setup_pass, S.wifi.web_pin);
+        snprintf(buf, sizeof(buf), "Pass %s  " LV_SYMBOL_BULLET "  PIN %s", S.wifi.setup_pass,
+                 S.wifi.web_pin[0] ? S.wifi.web_pin : "......");
         st_free_text(buf, F16, C_DIM, 270);
         lv_obj_align(ui_pill_btn(root, "Stop", C_SURF2, C_TEXT, hotspot_toggle, NULL), LV_ALIGN_BOTTOM_MID, 0, -48);
     } else if (S.wifi.connected) {
-        if (!S.wifi.web_active) svc_web_enable(true);
-        snprintf(buf, sizeof(buf), "http://%s/?pin=%s", S.wifi.ip, S.wifi.web_pin);
-        qr(buf, 64);
-        st_free_text("Scan to open setup page", F20, C_TEXT, 240);
-        snprintf(buf, sizeof(buf), "orbit.local  " LV_SYMBOL_BULLET "  PIN %s", S.wifi.web_pin);
-        st_free_text(buf, F16, ui_accent(), 270);
-        lv_obj_align(ui_pill_btn(root, "Stop page", C_SURF2, C_TEXT, web_stop, NULL), LV_ALIGN_BOTTOM_MID, 0, -48);
+        if (!S.wifi.web_active && !phone_web_stopped) svc_web_enable(true);
+        if (S.wifi.web_active && S.wifi.web_pin[0]) {
+            snprintf(buf, sizeof(buf), "http://%s/?pin=%s", S.wifi.ip, S.wifi.web_pin);
+            qr(buf, 64);
+            st_free_text("Scan to open setup page", F20, C_TEXT, 240);
+            snprintf(buf, sizeof(buf), "orbit.local  " LV_SYMBOL_BULLET "  PIN %s", S.wifi.web_pin);
+            st_free_text(buf, F16, ui_accent(), 270);
+            lv_obj_align(ui_pill_btn(root, "Stop page", C_SURF2, C_TEXT, web_toggle, NULL), LV_ALIGN_BOTTOM_MID, 0, -48);
+        } else {
+            lv_obj_align(ui_icon(root, &ic_phone_48, C_FAINT), LV_ALIGN_TOP_MID, 0, 92);
+            st_free_text(phone_web_stopped ? "Setup page stopped" : "Starting setup page", F28, C_TEXT, 156);
+            st_free_text(phone_web_stopped ? "Tap below to re-enable http://orbit.local on Wi-Fi." : "Generating a one-time PIN...",
+                         F20, C_DIM, 200);
+            if (phone_web_stopped) {
+                lv_obj_align(ui_pill_btn(root, "Start page", ui_accent(), ui_on_accent(), web_toggle, NULL),
+                             LV_ALIGN_BOTTOM_MID, 0, -58);
+            }
+        }
     } else {
+        phone_web_stopped = false;
         lv_obj_align(ui_icon(root, &ic_phone_48, C_FAINT), LV_ALIGN_TOP_MID, 0, 92);
         st_free_text("No Wi-Fi yet", F28, C_TEXT, 156);
         st_free_text("Start a temporary hotspot or turn on Wi-Fi to set up from your phone.", F20, C_DIM, 200);
-        lv_obj_align(ui_pill_btn(root, "Start hotspot", ui_accent(), lv_color_black(), hotspot_toggle, NULL),
+        lv_obj_align(ui_pill_btn(root, "Start hotspot", ui_accent(), ui_on_accent(), hotspot_toggle, NULL),
                      LV_ALIGN_BOTTOM_MID, 0, -58);
     }
 }

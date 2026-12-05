@@ -92,7 +92,7 @@ object Agenda {
 /** Today's weather. Temperatures in Celsius; [code] is the World Meteorological Organization's weather code. */
 data class WeatherReport(val temp: Double, val high: Double, val low: Double, val code: Int) {
     val text get() = Weather.describe(code)
-    val summary get() = "${temp.roundToInt()}°, ${text.lowercase()}"
+    val summary get() = if (temp.isFinite()) "${temp.roundToInt()}°, ${text.lowercase()}" else text
 }
 
 object Weather {
@@ -101,12 +101,11 @@ object Weather {
         val json = JSONObject(body)
         val now = json.getJSONObject("current")
         val day = json.getJSONObject("daily")
-        WeatherReport(
-            temp = now.getDouble("temperature_2m"),
-            high = day.getJSONArray("temperature_2m_max").getDouble(0),
-            low = day.getJSONArray("temperature_2m_min").getDouble(0),
-            code = now.optInt("weather_code", -1),
-        )
+        val temp = now.getDouble("temperature_2m")
+        val high = day.getJSONArray("temperature_2m_max").getDouble(0)
+        val low = day.getJSONArray("temperature_2m_min").getDouble(0)
+        if (!temp.isFinite() || !high.isFinite() || !low.isFinite()) null
+        else WeatherReport(temp = temp, high = high, low = low, code = now.optInt("weather_code", -1))
     } catch (e: Exception) {
         null
     }
@@ -144,13 +143,15 @@ object Messages {
         .put("temp", kelvin(report.temp)).put("hi", kelvin(report.high)).put("lo", kelvin(report.low))
         .put("txt", report.text)
 
-    private fun kelvin(celsius: Double) = ((celsius + 273.15) * 100).roundToInt() / 100.0
+    private fun kelvin(celsius: Double) =
+        if (celsius.isFinite()) ((celsius.coerceIn(-100.0, 100.0) + 273.15) * 100).roundToInt() / 100.0 else 273.15
 
     /** Roughly where the phone is, to the nearest kilometre or so, for sunrise and sunset. */
     fun place(latitude: Double, longitude: Double): JSONObject = JSONObject().put("t", "place")
-        .put("lat", coarse(latitude)).put("lon", coarse(longitude))
+        .put("lat", if (latitude.isFinite()) coarse(latitude.coerceIn(-90.0, 90.0)) else 0.0)
+        .put("lon", if (longitude.isFinite()) coarse(longitude.coerceIn(-180.0, 180.0)) else 0.0)
 
-    fun coarse(degrees: Double) = (degrees * 100).roundToInt() / 100.0
+    fun coarse(degrees: Double) = if (degrees.isFinite()) (degrees.coerceIn(-180.0, 180.0) * 100).roundToInt() / 100.0 else 0.0
 
     /**
      * The next few calendar entries, one line each so no line grows too long.
@@ -171,13 +172,13 @@ object Messages {
     private fun entry(kind: String, index: Int, count: Int, event: AgendaEvent): JSONObject =
         JSONObject().put("t", kind).put("i", index).put("n", count)
             .put("s", event.start).put("e", event.end)
-            .put("title", Link.clip(event.title.ifBlank { "Busy" }, 40))
-            .put("loc", Link.clip(event.place, 30))
+            .put("title", Link.clipUtf8(event.title.ifBlank { "Busy" }, 40))
+            .put("loc", Link.clipUtf8(event.place, 30))
             .put("allday", event.allDay)
 
     /** The quick replies offered under a notification. At most five, each short enough for a chip. */
     fun replies(list: List<String>): JSONObject = JSONObject().put("t", "replies")
-        .put("list", JSONArray(list.map { Link.clip(it.trim(), 24) }.filter { it.isNotEmpty() }.take(5)))
+        .put("list", JSONArray(list.map { Link.clipUtf8(it.trim(), 24) }.filter { it.isNotEmpty() }.take(5)))
 
     fun phone(battery: Int, charging: Boolean): JSONObject =
         JSONObject().put("t", "phone").put("bat", battery).put("chg", charging)
@@ -208,8 +209,8 @@ data class WatchConfig(
     val clock24: Boolean = false,
     val raiseToWake: Boolean = true,
     val sound: Boolean = true,
-    /** 0 off, 1 clock, 2 photos. */
-    val alwaysOn: Int = 0,
+    /** 0 off, 1 clock, 2 photos. Matches firmware default (AOD_CLOCK = 1). */
+    val alwaysOn: Int = 1,
     val timeoutSeconds: Int = 12,
     val stepGoal: Int = 8000,
     /** Index into [FACES]. */
@@ -225,22 +226,22 @@ data class WatchConfig(
 ) {
     /** The watch may send every setting or only the ones that changed. */
     fun merge(json: JSONObject) = copy(
-        face = json.optInt("face", face),
+        face = json.optInt("face", face).coerceIn(0, FACES.lastIndex),
         accent = json.optInt("accent", accent).coerceIn(0, ACCENTS.lastIndex),
-        brightness = json.optInt("brightness", brightness),
+        brightness = json.optInt("brightness", brightness).coerceIn(5, 100),
         doNotDisturb = json.optBoolean("dnd", doNotDisturb),
         clock24 = json.optBoolean("h24", clock24),
         raiseToWake = json.optBoolean("raise", raiseToWake),
         sound = json.optBoolean("sound", sound),
-        alwaysOn = json.optInt("aod", alwaysOn),
-        timeoutSeconds = json.optInt("timeout", timeoutSeconds),
-        stepGoal = json.optInt("goal", stepGoal),
-        compLeft = json.optInt("compL", compLeft),
-        compRight = json.optInt("compR", compRight),
+        alwaysOn = json.optInt("aod", alwaysOn).coerceIn(0, 2),
+        timeoutSeconds = json.optInt("timeout", timeoutSeconds).coerceIn(5, 120),
+        stepGoal = json.optInt("goal", stepGoal).coerceIn(1000, 60000),
+        compLeft = json.optInt("compL", compLeft).coerceIn(0, COMPLICATIONS.lastIndex),
+        compRight = json.optInt("compR", compRight).coerceIn(0, COMPLICATIONS.lastIndex),
         gridLauncher = json.optBoolean("grid", gridLauncher),
         themeLight = json.optBoolean("light", themeLight),
         faces = json.optJSONArray("faces")?.let { arr ->
-            (0 until arr.length()).map { arr.optInt(it) }.distinct().filter { it in FACES.indices }.ifEmpty { faces }
+            (0 until arr.length()).map { arr.optInt(it, -1) }.distinct().filter { it in FACES.indices }.ifEmpty { faces }
         } ?: faces,
         styles = json.optJSONArray("styles")?.let { arr ->
             (0 until FACES.size).map { i -> if (i < arr.length()) arr.optInt(i, 0).coerceIn(0, 2) else styles.getOrElse(i) { 0 } }
@@ -250,12 +251,12 @@ data class WatchConfig(
     companion object {
         val FACES = listOf("Digital", "Analog", "Modular", "Photo", "Minimal", "Custom")
         val COMPLICATIONS = listOf("Battery", "Steps", "Weather", "Day", "Pet", "Agenda", "None")
-        /** Faces without variants (Minimal, Custom) fall back to a single "Default" style. */
+        /** Matches main/ui/face_picker.c STYLE_NAMES; Minimal and Custom have no style variants. */
         val FACE_STYLES = listOf(
             listOf("Lock", "Stacked", "Pure"),
-            listOf("Metro", "Minimal", "Accent"),
+            listOf("Classic", "Minimal", "Sport"),
             listOf("Agenda", "Weather", "Pet"),
-            listOf("Bottom", "Top", "Corner"),
+            listOf("Bottom", "Top", "Compact"),
         )
 
         /** The watch's eight classic Metro accent colours, as names and 0xRRGGBB. */

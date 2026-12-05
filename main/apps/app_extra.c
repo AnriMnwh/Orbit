@@ -32,8 +32,7 @@ static int month_days(int y, int m)
 static struct tm tm_of(time_t t)
 {
     struct tm out = {0};
-    struct tm *p = gmtime(&t);
-    if (p) out = *p;
+    gmtime_r(&t, &out);
     return out;
 }
 
@@ -216,15 +215,18 @@ static void world_event(evt_t e, void *data, void *user)
     else if (e == EVT_MINUTE) world_tick();
 }
 
+static lv_obj_t *wc_scr;
+
 static void world_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
-    wc_list = NULL;
+    if (lv_event_get_target_obj(e) != wc_scr) return;
+    wc_scr = wc_list = NULL;
     wc_cards_n = 0;
 }
 
 static void world_create(lv_obj_t *scr)
 {
+    wc_scr = scr;
     lv_obj_add_event_cb(scr, world_closed, LV_EVENT_DELETE, NULL);
     if (!wc_loaded) {
         wc_loaded = true;
@@ -444,7 +446,7 @@ static void calendar_tick(lv_timer_t *t)
 
 static void calendar_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != cal_scr) return;
     cal_scr = cal_page = NULL;
     cal_day = 0;
 }

@@ -9,8 +9,10 @@ import android.companion.CompanionDeviceManager
 import android.content.Context
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,7 +21,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -28,17 +29,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,7 +57,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,8 +74,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,11 +103,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             val watch by Hub.state.collectAsStateWithLifecycle()
             var themeMode by remember { mutableIntStateOf(settings.themeMode) }
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                1 -> true
+                2 -> false
+                else -> systemDark
+            }
+            SideEffect {
+                val style = if (isDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             OrbitTheme(accent = watch.config?.accent ?: settings.accent, themeMode = themeMode) {
                 OrbitApp(
                     watch = watch,
                     settings = settings,
-                    themeMode = themeMode,
+                    isDark = isDark,
                     onToggleTheme = { next ->
                         themeMode = next
                         settings.themeMode = next
@@ -160,19 +183,18 @@ data class Access(
 private fun OrbitApp(
     watch: WatchState,
     settings: Settings,
-    themeMode: Int,
+    isDark: Boolean,
     onToggleTheme: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     val pagerState = rememberPagerState(pageCount = { Pivot.entries.size })
+    val pivotListState = rememberLazyListState()
     var access by remember { mutableStateOf(Access.read(context)) }
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val systemDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
-        1 -> true
-        2 -> false
-        else -> systemDark
+
+    LaunchedEffect(pagerState.currentPage) {
+        pivotListState.animateScrollToItem(pagerState.currentPage)
     }
 
     LifecycleResumeEffect(Unit) {
@@ -209,32 +231,39 @@ private fun OrbitApp(
                         style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.4.sp),
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Text(
-                        if (isDark) "LIGHT" else "DARK",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RectangleShape)
-                            .clickable { onToggleTheme(if (isDark) 2 else 1) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                    Box(
+                        Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clickable(role = Role.Button) { onToggleTheme(if (isDark) 2 else 1) },
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Text(
+                            if (isDark) "LIGHT" else "DARK",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RectangleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 }
 
                 // Authentic Windows Phone 8 / 10 giant lowercase horizontal Pivot header strip
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 24.dp, end = 48.dp, top = 4.dp, bottom = 10.dp),
+                LazyRow(
+                    state = pivotListState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 4.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Pivot.entries.forEachIndexed { index, pivot ->
+                    itemsIndexed(Pivot.entries) { index, pivot ->
                         val active = pagerState.currentPage == index
                         Column(
-                            Modifier.clickable(
+                            Modifier.selectable(
+                                selected = active,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
+                                role = Role.Tab,
                             ) { scope.launch { pagerState.animateScrollToPage(index) } },
                         ) {
                             Text(
@@ -263,7 +292,12 @@ private fun OrbitApp(
     ) { bars ->
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize().padding(bars).navigationBarsPadding(),
+            beyondViewportPageCount = Pivot.entries.size - 1,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bars)
+                .consumeWindowInsets(bars)
+                .imePadding(),
         ) { page ->
             Column(
                 Modifier
@@ -286,7 +320,7 @@ private fun OrbitApp(
 
 /** Optional subtitle line below the Pivot header for secondary context. */
 @Composable
-fun Heading(text: String, below: String = "") {
+fun Heading(below: String = "") {
     if (below.isNotEmpty()) {
         Text(
             below,
@@ -363,28 +397,33 @@ fun MetroSwitch(
 
     Box(
         modifier
-            .alpha(if (enabled) 1f else 0.4f)
-            .size(width = 52.dp, height = 24.dp)
-            .border(2.dp, if (checked) accent else dim, RectangleShape)
-            .background(bg, RectangleShape)
-            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
-            .semantics { contentDescription = if (checked) "On" else "Off" },
+            .minimumInteractiveComponentSize()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+        contentAlignment = Alignment.Center,
     ) {
-        // Interior fill bar
         Box(
             Modifier
-                .fillMaxSize()
-                .padding(4.dp)
-                .background(if (checked) accent else Color.Transparent, RectangleShape),
-        )
-        // Crisp rectangular thumb
-        Box(
-            Modifier
-                .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
-                .width(12.dp)
-                .height(24.dp)
-                .background(ink, RectangleShape),
-        )
+                .alpha(if (enabled) 1f else 0.4f)
+                .size(width = 52.dp, height = 24.dp)
+                .border(2.dp, if (checked) accent else dim, RectangleShape)
+                .background(bg, RectangleShape),
+        ) {
+            // Interior fill bar
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .background(if (checked) accent else Color.Transparent, RectangleShape),
+            )
+            // Crisp rectangular thumb
+            Box(
+                Modifier
+                    .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+                    .width(12.dp)
+                    .height(24.dp)
+                    .background(ink, RectangleShape),
+            )
+        }
     }
 }
 

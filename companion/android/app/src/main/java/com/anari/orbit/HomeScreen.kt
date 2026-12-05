@@ -1,6 +1,7 @@
 package com.anari.orbit
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,12 +36,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.update
 import java.time.format.TextStyle
+import java.util.Locale
 
 internal const val OLD_SOFTWARE = "This needs newer software on the watch. It will switch on by itself once the watch has it."
 
@@ -284,7 +288,7 @@ fun HomeTab(watch: WatchState, access: Access, settings: Settings, request: (Arr
                 "The watch unlocks album art, the assistant and more once it is paired with this phone. " +
                     "If a pairing request was missed or declined, ask again. Older watch software stays in basic mode.",
             )
-            TextButton(modifier = Modifier.padding(horizontal = 8.dp), onClick = { Hub.service?.helloAgain() }) {
+            TextButton(modifier = Modifier.padding(horizontal = 4.dp), onClick = { Hub.service?.helloAgain() }) {
                 Text("Ask to pair again")
             }
         }
@@ -329,25 +333,38 @@ private fun InfoTile(kicker: String, value: String, modifier: Modifier = Modifie
 /** Seven razor-sharp 0 dp Metro bars, today on the right. */
 @Composable
 private fun StepChart(watch: WatchState) {
-    val top = maxOf(watch.steps.maxOfOrNull { it.second } ?: 0, watch.config?.stepGoal ?: 0, 1)
+    val locales = LocalConfiguration.current.locales
+    val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+    val top = maxOf(watch.steps.maxOfOrNull { it.second.toLong() } ?: 0L, (watch.config?.stepGoal ?: 0).toLong(), 1L)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         for ((day, steps) in watch.steps) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val safeSteps = steps.coerceAtLeast(0).toLong()
+            val barDp = (4L + (68L * safeSteps / top).coerceIn(0L, 68L)).toInt().dp
+            val dayFull = day.dayOfWeek.getDisplayName(TextStyle.FULL, locale)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "$dayFull: %,d steps".format(locale, safeSteps)
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height((4 + 68 * steps / top).dp)
+                        .height(barDp)
                         .background(
-                            if (steps > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            if (safeSteps > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             RectangleShape,
                         ),
                 )
                 Text(
-                    day.dayOfWeek.getDisplayName(TextStyle.NARROW, LocalConfiguration.current.locales[0]),
+                    day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -363,12 +380,16 @@ internal fun RequiredSteps(access: Access, request: (Array<String>) -> Unit) {
         request(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
     }
     Step("Notification access", "Sends notifications, calls and what is playing to the watch.", access.notifications, "Open") {
-        context.startActivity(
-            Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
-                android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                ComponentName(context, NotificationRelay::class.java).flattenToString(),
-            ),
-        )
+        try {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                    android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    ComponentName(context, NotificationRelay::class.java).flattenToString(),
+                ),
+            )
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
     }
     Step("Connection status", "Shows a quiet notification while the watch is linked.", access.statusNotification, "Allow") {
         request(arrayOf(Manifest.permission.POST_NOTIFICATIONS))

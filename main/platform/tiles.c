@@ -54,6 +54,7 @@ static uint32_t stamp;
 static struct {
     double lat, lon;
     volatile int next, total, done;
+    uint32_t gen;
 } job;
 /* Guards job.lat/job.lon, which two tasks touch and a double is not one store. */
 static portMUX_TYPE job_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -123,6 +124,10 @@ static char *fetch(tkey_t k, size_t *len, bool *downloaded)
     bool custom = net_secret_get("tile_url", pattern, sizeof(pattern)) && strncmp(pattern, "https://", 8) == 0;
     int marks = 0;
     for (const char *p = pattern; custom && *p; p++) {
+        if ((unsigned char)*p <= 0x20 || (unsigned char)*p >= 0x7F) {
+            custom = false;
+            break;
+        }
         if (*p != '%') continue;
         if (p[1] != 'd') marks = 99;
         marks++;
@@ -268,14 +273,29 @@ static void worker(void *arg)
                 }
             }
             free(png);
-        } else if (job.next < job.total) {
-            /* Nothing on screen needs a tile: carry on with the offline job. */
-            if (job_tile(job.next, &k)) {
-                char *png = fetch(k, &len, &downloaded);
-                free(png);
+        } else {
+            int idx = -1;
+            uint32_t gen = 0;
+            portENTER_CRITICAL(&job_mux);
+            if (job.next < job.total) {
+                idx = job.next;
+                gen = job.gen;
             }
-            job.next++, job.done++;
-            if (job.next >= job.total) net_release(NET_NEED_TILES);
+            portEXIT_CRITICAL(&job_mux);
+            if (idx >= 0) {
+                if (job_tile(idx, &k)) {
+                    char *png = fetch(k, &len, &downloaded);
+                    free(png);
+                }
+                bool finished = false;
+                portENTER_CRITICAL(&job_mux);
+                if (job.gen == gen) {
+                    job.next++, job.done++;
+                    finished = job.next >= job.total;
+                }
+                portEXIT_CRITICAL(&job_mux);
+                if (finished) net_release(NET_NEED_TILES);
+            }
         }
         if (downloaded) vTaskDelay(pdMS_TO_TICKS(250)); /* be gentle with the tile server */
     }
@@ -304,10 +324,11 @@ const lv_image_dsc_t *svc_tile(int z, int x, int y)
     int free_slot = -1;
     uint32_t now = svc_millis();
     for (int i = 0; i < PENDING; i++) {
-        if (pending[i].active && same(pending[i].k, k)) {
-            if (!pending[i].retry_after || (int32_t)(now - pending[i].retry_after) < 0) return NULL;
-            pending[i].active = false; /* failed a while ago: try again */
+        if (pending[i].active && pending[i].retry_after && (int32_t)(now - pending[i].retry_after) >= 0) {
+            pending[i].active = false; /* cooldown expired: reclaim slot for any tile */
+            pending[i].retry_after = 0;
         }
+        if (pending[i].active && same(pending[i].k, k)) return NULL;
         if (!pending[i].active && free_slot < 0) free_slot = i;
     }
     if (free_slot >= 0 && xQueueSend(requests, &k, 0) == pdTRUE) {
@@ -318,19 +339,23 @@ const lv_image_dsc_t *svc_tile(int z, int x, int y)
 
 int tiles_preload(double lat, double lon)
 {
+    int total = 9 + 9 + 25 + 25 + 25;
     portENTER_CRITICAL(&job_mux);
     job.lat = lat, job.lon = lon;
-    portEXIT_CRITICAL(&job_mux);
     job.next = 0, job.done = 0;
-    job.total = 9 + 9 + 25 + 25 + 25;
+    job.total = total;
+    job.gen++;
+    portEXIT_CRITICAL(&job_mux);
     net_acquire(NET_NEED_TILES);
     worker_start();
-    return job.total;
+    return total;
 }
 
 void tiles_progress(int *done, int *total)
 {
+    portENTER_CRITICAL(&job_mux);
     *done = job.done, *total = job.total;
+    portEXIT_CRITICAL(&job_mux);
 }
 
 void tiles_init(void)

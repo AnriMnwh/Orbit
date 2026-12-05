@@ -180,7 +180,7 @@ fun OrbitMark(searching: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(searching, still) {
         if (searching && !still) {
             while (true) angle.animateTo(angle.value + 360f, tween(2400, easing = LinearEasing))
-        } else {
+        } else if (angle.value != REST) {
             val home = REST + ceil((angle.value - REST) / 360f) * 360f
             angle.animateTo(home, tween(800, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
             angle.snapTo(REST)

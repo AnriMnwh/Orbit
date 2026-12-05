@@ -36,37 +36,24 @@ class AgentRelay(
     private val handler: Handler,
     private val link: WatchLink,
 ) {
-    /** True once the watch has said it can route the assistant through the phone. */
-    var enabled = false
-
     private val incoming = BulkReader()
     private var question = PcmBuffer(MAX_SECONDS * 16000)
     private var rate = 16000
-    private var tools: JSONArray? = null
+    @Volatile private var tools: JSONArray? = null
     private var turn: Job? = null
     private val history = ArrayList<JSONObject>() // alternating user and assistant messages
     private val waiting = ConcurrentHashMap<Int, CompletableDeferred<String>>()
     private var nextCall = 1
 
-    /** A spoken reply was started and the link went away before the watch heard that it was over. */
-    private var doneOwed = false
-
     fun reset() {
         turn?.cancel()
         turn = null
         incoming.close()
+        waiting.values.forEach { it.cancel() }
         waiting.clear()
         tools = null
-        enabled = false
         synchronized(history) { history.clear() }
         question = PcmBuffer(MAX_SECONDS * rate)
-    }
-
-    /** The watch has said hello again: tell it about a reply that ended while the link was down. */
-    fun linkUp() {
-        if (!doneOwed) return
-        doneOwed = false
-        link.send(JSONObject().put("t", "agent").put("n", "done"))
     }
 
     // ---------------------------------------------------------- from the watch
@@ -85,6 +72,7 @@ class AgentRelay(
                 val broken = incoming.broken
                 incoming.close()
                 val pcm = question.toArray()
+                turn?.cancel()
                 turn = scope.launch { answer(pcm, rate, broken) }
             }
             "cancel" -> {
@@ -100,11 +88,12 @@ class AgentRelay(
     }
 
     private fun cancel() {
-        doneOwed = false // the watch has given up on that reply itself
         turn?.cancel()
         turn = null
         incoming.close()
-        link.clearBulk()
+        waiting.values.forEach { it.cancel() }
+        waiting.clear()
+        link.clearBulk(Link.KIND_SPEECH)
     }
 
     // ------------------------------------------------------------ one question
@@ -119,12 +108,12 @@ class AgentRelay(
             status("Working out what you said")
             val heard = api.transcribe(settings.sttModel, Pcm.wav(pcm, rate))
             coroutineContext.ensureActive()
-            say("heard", "text", Link.clip(heard, 159))
+            say("heard", "text", Link.clipUtf8(heard, 159))
 
             status("Thinking")
             val reply = chat(api, heard)
             coroutineContext.ensureActive()
-            val parts = Link.chunkText(Link.clip(reply, 470), 200)
+            val parts = Link.chunkText(Link.clipUtf8(reply, 470), 200)
             parts.forEachIndexed { i, part ->
                 post(JSONObject().put("t", "agent").put("n", "reply").put("text", part).put("more", i < parts.lastIndex))
             }
@@ -200,23 +189,27 @@ class AgentRelay(
             Log.w(TAG, "no speech: ${e.message}")
             emptyList()
         }
+        val totalBytes = frames.sumOf { it.size }
+        val bulkFrames = if (frames.isNotEmpty() && totalBytes <= MAX_SPEECH_BYTES) {
+            Link.frames(Link.KIND_SPEECH, frames)
+        } else {
+            emptyList()
+        }
         coroutineContext.ensureActive()
         handler.post {
             // The watch plays a clip only if it fits its buffer, and only takes frames on an encrypted link.
-            if (frames.isEmpty() || frames.sumOf { it.size } > MAX_SPEECH_BYTES || !link.bulkReady) {
+            if (bulkFrames.isEmpty() || !link.bulkReady) {
                 link.send(JSONObject().put("t", "agent").put("n", "done"))
                 return@post
             }
             link.send(
                 JSONObject().put("t", "agent").put("n", "speak").put("rate", SPEECH_RATE).put("codec", "ima")
-                    .put("len", frames.sumOf { it.size }),
+                    .put("len", totalBytes),
             )
-            val queued = link.sendBulk(Link.frames(Link.KIND_SPEECH, frames)) {
-                doneOwed = false
+            val queued = link.sendBulk(bulkFrames, Link.KIND_SPEECH) {
                 link.send(JSONObject().put("t", "agent").put("n", "done"))
             }
-            if (queued) doneOwed = true
-            else link.send(JSONObject().put("t", "agent").put("n", "done"))
+            if (!queued) link.send(JSONObject().put("t", "agent").put("n", "done"))
         }
     }
 

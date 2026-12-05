@@ -75,6 +75,7 @@ object OtaUpdater {
                 val conn = (URL("http://$cleanHost/api/update").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
+                    instanceFollowRedirects = false
                     connectTimeout = 8_000
                     readTimeout = 30_000
                     setFixedLengthStreamingMode(size)
@@ -104,7 +105,11 @@ object OtaUpdater {
                     }
                     val code = conn.responseCode
                     if (code !in 200..299) {
-                        val msg = conn.errorStream?.bufferedReader()?.readText()?.take(120)
+                        val msg = conn.errorStream?.use { err ->
+                            val raw = ByteArray(512)
+                            val n = err.read(raw)
+                            if (n > 0) String(raw, 0, n, Charsets.UTF_8).trim().take(120) else null
+                        }?.ifBlank { null }
                             ?: conn.responseMessage
                             ?: "HTTP $code"
                         error(msg)

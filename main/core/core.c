@@ -45,10 +45,14 @@ void bus_watch(lv_obj_t *owner, bus_cb_t cb, void *user)
 
 void bus_emit(evt_t e, void *data)
 {
+    bus_cb_t cbs[BUS_MAX];
+    void *users[BUS_MAX];
     for (int i = 0; i < BUS_MAX; i++) {
-        bus_cb_t cb = subs[i].cb;
-        void *user = subs[i].user;
-        if (cb) cb(e, data, user);
+        cbs[i] = subs[i].cb;
+        users[i] = subs[i].user;
+    }
+    for (int i = 0; i < BUS_MAX; i++) {
+        if (cbs[i] && subs[i].cb == cbs[i]) cbs[i](e, data, users[i]);
     }
 }
 
@@ -155,8 +159,10 @@ static bool settings_upgrade(void)
 
 void settings_load(void)
 {
-    if ((!svc_kv_load("cfg", &CFG, sizeof(CFG)) || CFG.version != CFG_VERSION) && !settings_upgrade()) {
-        settings_defaults();
+    bool upgraded = false;
+    if (!svc_kv_load("cfg", &CFG, sizeof(CFG)) || CFG.version != CFG_VERSION) {
+        upgraded = settings_upgrade();
+        if (!upgraded) settings_defaults();
     }
     if (CFG.brightness < 5) CFG.brightness = 5;
     if (CFG.brightness > 100) CFG.brightness = 100;
@@ -193,6 +199,7 @@ void settings_load(void)
         if (CFG.face_order[i] == CFG.face) face_visible = true;
     }
     if (!face_visible) CFG.face = CFG.face_order[0];
+    if (upgraded) svc_kv_save("cfg", &CFG, sizeof(CFG));
     svc_charge_limit(CFG.charge_limit != 0);
 }
 

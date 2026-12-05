@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "platform.h"
@@ -30,9 +31,17 @@ static const char *TAG = "web";
 
 static httpd_handle_t server;
 static esp_timer_handle_t idle_timer;
+static SemaphoreHandle_t web_mux;
+static SemaphoreHandle_t data_mux;
 static char web_pin[8];
 static int bad_tries;
-static uint32_t locked_until;
+static int64_t locked_until_us;
+
+static void web_locks_init(void)
+{
+    if (!web_mux) web_mux = xSemaphoreCreateMutex();
+    if (!data_mux) data_mux = xSemaphoreCreateMutex();
+}
 
 extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
@@ -173,22 +182,45 @@ static bool check_request(httpd_req_t *req)
             return false;
         }
     }
-    uint32_t now = svc_millis();
-    if (locked_until && (int32_t)(locked_until - now) > 0) {
-        httpd_resp_set_status(req, "429 Too Many Requests");
-        httpd_resp_send(req, "Too many attempts", HTTPD_RESP_USE_STRLEN);
-        return false;
-    }
-    if (httpd_req_get_hdr_value_str(req, "X-Orbit-Pin", pin, sizeof(pin)) != ESP_OK || !pin_equal(pin, web_pin)) {
-        if (++bad_tries >= 5) {
-            locked_until = now + 30000;
-            bad_tries = 0;
+    int64_t now_us = esp_timer_get_time();
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    if (locked_until_us > 0) {
+        if (now_us < locked_until_us) {
+            if (web_mux) xSemaphoreGive(web_mux);
+            httpd_resp_set_status(req, "429 Too Many Requests");
+            httpd_resp_send(req, "Too many attempts", HTTPD_RESP_USE_STRLEN);
+            return false;
         }
+        locked_until_us = 0;
+    }
+    char cur_pin[8];
+    strlcpy(cur_pin, web_pin, sizeof(cur_pin));
+    if (web_mux) xSemaphoreGive(web_mux);
+
+    esp_err_t perr = httpd_req_get_hdr_value_str(req, "X-Orbit-Pin", pin, sizeof(pin));
+    if (perr != ESP_OK || !pin[0]) {
+        /* Missing PIN header (e.g. initial unauthenticated page load) -> 401 without lockout. */
+        secure_zero(cur_pin, sizeof(cur_pin));
         httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "PIN required");
         return false;
     }
+    bool match = pin_equal(pin, cur_pin);
+    secure_zero(cur_pin, sizeof(cur_pin));
+    secure_zero(pin, sizeof(pin));
+    if (!match) {
+        if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+        if (++bad_tries >= 5) {
+            locked_until_us = now_us + 30LL * 1000000LL;
+            bad_tries = 0;
+        }
+        if (web_mux) xSemaphoreGive(web_mux);
+        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "PIN required");
+        return false;
+    }
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
     bad_tries = 0;
-    locked_until = 0;
+    locked_until_us = 0;
+    if (web_mux) xSemaphoreGive(web_mux);
     web_touch_idle();
     return true;
 }
@@ -391,10 +423,11 @@ static esp_err_t h_photo_get(httpd_req_t *req)
 static esp_err_t h_photo_add(httpd_req_t *req)
 {
     if (!check_request(req)) return ESP_OK;
-    char path[64], name[24];
+    char name[24];
     if (req->content_len < 200 || req->content_len > PHOTO_MAX_BYTES) return fail(req, "photo too large");
-    if (!photos_new_path(path, sizeof(path), name)) return fail(req, "photo library is full");
-    FILE *f = fopen(path, "wb");
+    if (!photo_has_space(req->content_len)) return fail(req, "not enough storage space");
+    const char *tmp = PHOTO_DIR "/upload.tmp";
+    FILE *f = fopen(tmp, "wb");
     if (!f) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "storage error");
 
     char *buf = malloc(4096);
@@ -408,7 +441,6 @@ static esp_err_t h_photo_add(httpd_req_t *req)
         if (got <= 0) ok = false;
         else {
             timeouts = 0;
-            /* Must be a JPEG: starts with FF D8. */
             if (first && (got < 2 || (uint8_t)buf[0] != 0xFF || (uint8_t)buf[1] != 0xD8)) ok = false;
             first = false;
             if (ok && fwrite(buf, 1, (size_t)got, f) != (size_t)got) ok = false;
@@ -417,14 +449,13 @@ static esp_err_t h_photo_add(httpd_req_t *req)
     }
     free(buf);
     ok = fclose(f) == 0 && ok;
-    /* The same gate the Bluetooth upload uses: only 466 x 466 baseline JPEGs
-     * can be shown, so anything else would just fill the flash. */
-    if (ok && !photo_file_fits(path)) ok = false;
-    if (!ok) {
-        unlink(path);
+    const char *err = ok ? photo_commit_file(tmp, req->content_len, name) : "bad";
+    if (err) {
+        unlink(tmp);
+        if (strcmp(err, "full") == 0) return fail(req, "photo library is full");
+        if (strcmp(err, "space") == 0) return fail(req, "not enough storage space");
         return fail(req, "upload failed: photos must be 466 x 466 JPEG files");
     }
-    photos_changed();
     return send_ok(req);
 }
 
@@ -448,9 +479,13 @@ static esp_err_t h_photo_delete(httpd_req_t *req)
 static esp_err_t h_macro_get(httpd_req_t *req)
 {
     if (!check_request(req)) return ESP_OK;
+    macro_t snap[MACRO_MAX];
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
+    memcpy(snap, MACROS, sizeof(snap));
+    if (data_mux) xSemaphoreGive(data_mux);
     cJSON *list = cJSON_CreateArray();
     for (int i = 0; i < MACRO_MAX; i++) {
-        const macro_t *m = &MACROS[i];
+        const macro_t *m = &snap[i];
         cJSON *o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "label", m->label);
         cJSON_AddNumberToObject(o, "type", m->type);
@@ -465,7 +500,9 @@ static esp_err_t h_macro_get(httpd_req_t *req)
 
 static void macros_apply(void *arg)
 {
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
     memcpy(MACROS, arg, sizeof(MACROS));
+    if (data_mux) xSemaphoreGive(data_mux);
     free(arg);
     macros_changed();
 }
@@ -512,9 +549,16 @@ static esp_err_t h_macro_set(httpd_req_t *req)
 static esp_err_t h_faces_get(httpd_req_t *req)
 {
     if (!check_request(req)) return ESP_OK;
+    custom_face_t snap[CUSTOM_FACE_MAX];
+    int n = 0;
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
+    n = CUSTOM_FACE_COUNT;
+    if (n > CUSTOM_FACE_MAX) n = CUSTOM_FACE_MAX;
+    if (n > 0) memcpy(snap, CUSTOM_FACES, sizeof(custom_face_t) * (size_t)n);
+    if (data_mux) xSemaphoreGive(data_mux);
     cJSON *list = cJSON_CreateArray();
-    for (int i = 0; i < CUSTOM_FACE_COUNT; i++) {
-        const custom_face_t *f = &CUSTOM_FACES[i];
+    for (int i = 0; i < n; i++) {
+        const custom_face_t *f = &snap[i];
         cJSON *o = cJSON_CreateObject();
         char hex[8];
         snprintf(hex, sizeof(hex), "#%06x", (unsigned)(f->bg_hex & 0xFFFFFF));
@@ -538,8 +582,10 @@ typedef struct {
 static void faces_apply(void *arg)
 {
     faces_msg_t *m = arg;
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
     CUSTOM_FACE_COUNT = m->count;
     memcpy(CUSTOM_FACES, m->items, sizeof(CUSTOM_FACES));
+    if (data_mux) xSemaphoreGive(data_mux);
     free(m);
     custom_faces_changed();
 }
@@ -606,6 +652,11 @@ static esp_err_t h_secrets(httpd_req_t *req)
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         const char *v = str_of(j, keys[i]);
         if (v && strlen(v) > net_secret_max(keys[i])) ok = false;
+        if (v && strcmp(keys[i], "tile_url") == 0) {
+            for (const char *p = v; *p; p++) {
+                if ((unsigned char)*p <= 0x20 || (unsigned char)*p >= 0x7F) ok = false;
+            }
+        }
     }
     bool saved = ok;
     for (size_t i = 0; ok && i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -645,18 +696,25 @@ static esp_err_t h_tiles(httpd_req_t *req)
 /* ----------------------------------------------------------------- update */
 
 #define UPDATE_WINDOW_S 300
-static uint32_t update_until; /* svc_millis() deadline, 0 = closed */
+static int64_t update_until_us; /* esp_timer_get_time() deadline, 0 = closed */
 
 bool web_update_window_open(void)
 {
-    return update_until != 0 && (int32_t)(update_until - svc_millis()) > 0;
+    web_locks_init();
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    int64_t now = esp_timer_get_time();
+    bool open = update_until_us > 0 && now < update_until_us;
+    if (!open) update_until_us = 0;
+    if (web_mux) xSemaphoreGive(web_mux);
+    return open;
 }
 
 int svc_update_allow(void)
 {
     web_enable(true);
-    uint32_t dl = svc_millis() + UPDATE_WINDOW_S * 1000;
-    update_until = dl ? dl : 1;
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    update_until_us = esp_timer_get_time() + (int64_t)UPDATE_WINDOW_S * 1000000LL;
+    if (web_mux) xSemaphoreGive(web_mux);
     more_ota_notify();
     return UPDATE_WINDOW_S;
 }
@@ -698,9 +756,11 @@ static esp_err_t h_update(httpd_req_t *req)
     else ok = esp_ota_end(ota) == ESP_OK && esp_ota_set_boot_partition(slot) == ESP_OK;
     if (!ok) return fail(req, "the file was not a valid Orbit firmware");
 
-    update_until = 0;
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    update_until_us = 0;
+    if (web_mux) xSemaphoreGive(web_mux);
     ESP_LOGI(TAG, "update installed, restarting");
-    if (xTaskCreate(restart_task, "restart", 2048, NULL, 4, NULL) != pdPASS) {
+    if (xTaskCreate(restart_task, "restart", 3072, NULL, 4, NULL) != pdPASS) {
         return fail(req, "installed, but the watch could not restart: restart it by hand");
     }
     return send_ok(req);
@@ -731,10 +791,17 @@ static void web_publish(void)
     if (!ui_post(web_apply, w)) free(w);
 }
 
-static void idle_cb(void *arg)
+static void web_stop_task(void *arg)
 {
     LV_UNUSED(arg);
     web_enable(false);
+    vTaskDelete(NULL);
+}
+
+static void idle_cb(void *arg)
+{
+    LV_UNUSED(arg);
+    xTaskCreate(web_stop_task, "web-stop", 3072, NULL, 4, NULL);
 }
 
 const char *web_pin_get(void)
@@ -744,39 +811,56 @@ const char *web_pin_get(void)
 
 void web_enable(bool on)
 {
+    web_locks_init();
     if (!on) {
         if (idle_timer) esp_timer_stop(idle_timer);
-        if (server) {
-            httpd_stop(server);
-            server = NULL;
+        if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+        httpd_handle_t s = server;
+        server = NULL;
+        update_until_us = 0;
+        locked_until_us = 0;
+        bad_tries = 0;
+        secure_zero(web_pin, sizeof(web_pin));
+        if (web_mux) xSemaphoreGive(web_mux);
+        if (s) {
+            httpd_stop(s);
             ESP_LOGI(TAG, "setup page stopped");
         }
-        secure_zero(web_pin, sizeof(web_pin));
         net_release(NET_NEED_SETUP);
         web_publish();
         return;
     }
     net_acquire(NET_NEED_SETUP);
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
     if (server) {
+        if (web_mux) xSemaphoreGive(web_mux);
         web_touch_idle();
+        web_publish();
         return;
     }
     snprintf(web_pin, sizeof(web_pin), "%06u", (unsigned)(esp_random() % 1000000u));
     bad_tries = 0;
-    locked_until = 0;
+    locked_until_us = 0;
+    if (web_mux) xSemaphoreGive(web_mux);
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = 20;
     cfg.stack_size = 8192;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.lru_purge_enable = true;
-    if (httpd_start(&server, &cfg) != ESP_OK) {
+    httpd_handle_t started = NULL;
+    if (httpd_start(&started, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "setup page did not start");
+        if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
         server = NULL;
-        web_pin[0] = 0;
-        net_release(NET_NEED_SETUP); /* nothing is listening, so do not keep the radio on for it */
+        secure_zero(web_pin, sizeof(web_pin));
+        if (web_mux) xSemaphoreGive(web_mux);
+        net_release(NET_NEED_SETUP);
         web_publish();
         return;
     }
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    server = started;
+    if (web_mux) xSemaphoreGive(web_mux);
     static const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = h_index},
         {.uri = "/api/status", .method = HTTP_GET, .handler = h_status},

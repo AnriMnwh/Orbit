@@ -8,6 +8,7 @@
 
 static lv_obj_t *m_bar, *m_title, *m_artist, *m_play, *m_time, *m_src;
 static lv_obj_t *m_art, *m_veil, *m_shuffle, *m_repeat, *m_like;
+static lv_obj_t *m_prev, *m_next, *m_down, *m_up;
 
 static void show_if(lv_obj_t *o, bool on)
 {
@@ -65,6 +66,17 @@ static void music_paint(void)
     lv_obj_set_style_text_color(m_title, fg, 0);
     ui_label_set(m_artist, have ? S.media.artist : "Play music on your phone");
     lv_obj_set_style_text_color(m_artist, dim, 0);
+    lv_obj_set_style_text_color(m_src, acc, 0);
+    lv_obj_set_style_text_color(m_time, dim, 0);
+    lv_obj_set_style_bg_color(m_bar, art ? lv_color_hex(0x444444) : C_SURF2, 0);
+    lv_obj_t *bar_ind = lv_obj_get_child(m_bar, 0);
+    if (bar_ind) lv_obj_set_style_bg_color(bar_ind, acc, 0);
+    lv_obj_t *rings[4] = {m_prev, m_next, m_down, m_up};
+    for (int i = 0; i < 4; i++) {
+        if (!rings[i]) continue;
+        lv_obj_set_style_border_color(rings[i], fg, 0);
+        ui_icon_set(ui_btn_icon(rings[i]), NULL, fg);
+    }
 
     ui_icon_set(ui_btn_icon(m_play), S.media.playing ? &ic_pause_48 : &ic_play_48, ui_on_accent());
     lv_obj_set_style_bg_color(m_play, acc, 0);
@@ -140,25 +152,25 @@ static void music_create(lv_obj_t *scr)
     lv_obj_align(m_time, LV_ALIGN_TOP_LEFT, 80, 182);
 
     /* Classic WP8 / Zune 2px ringed transport icons */
-    lv_obj_t *prev = ui_ring_btn(scr, 72, &ic_prev_48, C_TEXT, music_cmd, (void *)MEDIA_PREV);
-    lv_obj_align(prev, LV_ALIGN_CENTER, -110, 32);
+    m_prev = ui_ring_btn(scr, 72, &ic_prev_48, C_TEXT, music_cmd, (void *)MEDIA_PREV);
+    lv_obj_align(m_prev, LV_ALIGN_CENTER, -110, 32);
     m_play = ui_round_btn(scr, 98, acc, &ic_play_48, ui_on_accent(), music_cmd, (void *)MEDIA_TOGGLE);
     lv_obj_align(m_play, LV_ALIGN_CENTER, 0, 32);
-    lv_obj_t *next = ui_ring_btn(scr, 72, &ic_next_48, C_TEXT, music_cmd, (void *)MEDIA_NEXT);
-    lv_obj_align(next, LV_ALIGN_CENTER, 110, 32);
+    m_next = ui_ring_btn(scr, 72, &ic_next_48, C_TEXT, music_cmd, (void *)MEDIA_NEXT);
+    lv_obj_align(m_next, LV_ALIGN_CENTER, 110, 32);
 
-    lv_obj_add_event_cb(prev, music_scrub, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)-10);
-    lv_obj_add_event_cb(next, music_scrub, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)30);
+    lv_obj_add_event_cb(m_prev, music_scrub, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)-10);
+    lv_obj_add_event_cb(m_next, music_scrub, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)30);
 
     /* Bottom compact WP8 ringed action strip: shuffle / vol- / like / vol+ / repeat */
     m_shuffle = ui_ring_btn(scr, 44, &ic_shuffle_28, C_DIM, music_cmd, (void *)MEDIA_SHUFFLE);
     lv_obj_align(m_shuffle, LV_ALIGN_CENTER, -118, 126);
-    lv_obj_t *down = ui_ring_btn(scr, 50, &ic_vol_down_28, C_TEXT, music_cmd, (void *)MEDIA_VOL_DOWN);
-    lv_obj_align(down, LV_ALIGN_CENTER, -60, 134);
+    m_down = ui_ring_btn(scr, 50, &ic_vol_down_28, C_TEXT, music_cmd, (void *)MEDIA_VOL_DOWN);
+    lv_obj_align(m_down, LV_ALIGN_CENTER, -60, 134);
     m_like = ui_ring_btn(scr, 44, &ic_heart_28, C_DIM, music_cmd, (void *)MEDIA_LIKE);
     lv_obj_align(m_like, LV_ALIGN_CENTER, 0, 138);
-    lv_obj_t *up = ui_ring_btn(scr, 50, &ic_vol_up_28, C_TEXT, music_cmd, (void *)MEDIA_VOL_UP);
-    lv_obj_align(up, LV_ALIGN_CENTER, 60, 134);
+    m_up = ui_ring_btn(scr, 50, &ic_vol_up_28, C_TEXT, music_cmd, (void *)MEDIA_VOL_UP);
+    lv_obj_align(m_up, LV_ALIGN_CENTER, 60, 134);
     m_repeat = ui_ring_btn(scr, 44, &ic_repeat_28, C_DIM, music_cmd, (void *)MEDIA_REPEAT);
     lv_obj_align(m_repeat, LV_ALIGN_CENTER, 118, 126);
 
@@ -174,7 +186,7 @@ const app_t app_music = {
 
 #define KEYS_PER_PAGE 7
 
-static lv_obj_t *k_status;
+static lv_obj_t *k_scr, *k_status;
 static bool k_enabled_here;
 
 static const lv_image_dsc_t *macro_icon(const macro_t *m)
@@ -265,14 +277,15 @@ static void keys_event(evt_t e, void *data, void *user)
 
 static void keys_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
-    k_status = NULL;
+    if (lv_event_get_target_obj(e) != k_scr) return;
+    k_scr = k_status = NULL;
     if (k_enabled_here) svc_link_keys_mode(false);
     k_enabled_here = false;
 }
 
 static void keys_create(lv_obj_t *scr)
 {
+    k_scr = scr;
     lv_obj_t *pager = ui_box(scr, SCR, SCR);
     lv_obj_add_flag(pager, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ONE);
     lv_obj_set_scroll_dir(pager, LV_DIR_VER);
@@ -300,7 +313,7 @@ const app_t app_keys = {
 
 /* ----------------------------------------------------------- Metro Phone */
 
-static lv_obj_t *p_state, *p_hint, *p_find, *p_find_label;
+static lv_obj_t *p_scr, *p_state, *p_hint, *p_find, *p_find_label;
 static bool p_ringing;
 
 static void phone_paint(void)
@@ -366,7 +379,8 @@ static void phone_event(evt_t e, void *data, void *user)
 
 static void phone_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != p_scr) return;
+    p_scr = NULL;
     if (p_ringing) svc_find_phone(false);
     p_ringing = false;
 }
@@ -384,6 +398,7 @@ static lv_obj_t *phone_action(lv_obj_t *scr, const lv_image_dsc_t *icon, const c
 
 static void phone_create(lv_obj_t *scr)
 {
+    p_scr = scr;
     lv_obj_t *k = ui_label(scr, "PHONE", F14, ui_accent());
     lv_obj_set_style_text_letter_space(k, 2, 0);
     lv_obj_align(k, LV_ALIGN_TOP_LEFT, 80, 78);

@@ -140,15 +140,27 @@ static void tool_run(void *arg)
 
     if (strcmp(n, "watch_status") == 0) {
         struct tm now;
-        char clock[16];
+        char clock[16], playing[96];
         svc_localtime(&now);
         fmt_clock(clock, sizeof(clock), &now, false);
-        snprintf(t->result, sizeof(t->result),
-                 "{\"time\":\"%s\",\"battery_percent\":%d,\"charging\":%s,\"steps\":%u,\"phone_connected\":%s,"
-                 "\"playing\":\"%.40s - %.30s\",\"notifications\":%d,\"pet\":\"%.60s\"}",
-                 clock, S.batt.percent, S.batt.charging ? "true" : "false", (unsigned)S.steps,
-                 S.link.status == LINK_CONNECTED ? "true" : "false", S.media.title, S.media.artist, S.notif_count,
-                 pet_command("status"));
+        snprintf(playing, sizeof(playing), "%.40s - %.30s", S.media.title, S.media.artist);
+        cJSON *o = cJSON_CreateObject();
+        if (o) {
+            cJSON_AddStringToObject(o, "time", clock);
+            cJSON_AddNumberToObject(o, "battery_percent", S.batt.percent);
+            cJSON_AddBoolToObject(o, "charging", S.batt.charging);
+            cJSON_AddNumberToObject(o, "steps", (double)S.steps);
+            cJSON_AddBoolToObject(o, "phone_connected", S.link.status == LINK_CONNECTED);
+            cJSON_AddStringToObject(o, "playing", playing);
+            cJSON_AddNumberToObject(o, "notifications", S.notif_count);
+            cJSON_AddStringToObject(o, "pet", pet_command("status"));
+            char *s = cJSON_PrintUnformatted(o);
+            cJSON_Delete(o);
+            if (s) {
+                strlcpy(t->result, s, sizeof(t->result));
+                free(s);
+            }
+        }
     } else if (strcmp(n, "media_control") == 0) {
         const char *a = arg_str(t->args, "action");
         if (strcmp(a, "next") == 0) svc_media(MEDIA_NEXT);
@@ -499,6 +511,8 @@ static void run(void)
     free(reply);
 }
 
+static volatile bool run_busy;
+
 static void agent_task(void *arg)
 {
     LV_UNUSED(arg);
@@ -507,6 +521,7 @@ static void agent_task(void *arg)
         run();
         secure_zero(cfg.key, sizeof(cfg.key)); /* only kept while a question is being answered */
         cancel_pending = false;
+        run_busy = false;
     }
 }
 
@@ -522,7 +537,7 @@ void svc_agent_listen(bool on)
 {
     if (!task) return;
     if (on) {
-        if ((S.agent.status != AGENT_IDLE && S.agent.status != AGENT_ERROR) || cancel_pending) return;
+        if ((S.agent.status != AGENT_IDLE && S.agent.status != AGENT_ERROR) || cancel_pending || run_busy) return;
         bool phone = link_can_agent(); /* the Orbit app answers; no Wi-Fi or key needed here */
         if (!net_secret_get("ai_key", cfg.key, sizeof(cfg.key)) && !phone) {
             return fail_now("Add your OpenAI key on the setup page");
@@ -540,6 +555,7 @@ void svc_agent_listen(bool on)
         bus_emit(EVT_AGENT, NULL);
     } else if (S.agent.status == AGENT_LISTENING) {
         S.agent.status = AGENT_THINKING;
+        run_busy = true;
         bus_emit(EVT_AGENT, NULL);
         xTaskNotifyGive(task);
     }
@@ -552,9 +568,8 @@ void svc_agent_cancel(void)
     audio_stop();
     if (S.agent.status == AGENT_LISTENING) {
         esp_timer_stop(level_timer);
-        /* Stopping the recording can take a moment, and this runs on the LVGL
-         * thread, so the worker does it (run() sees `cancelled`) and frees it. */
         cancel_pending = true;
+        run_busy = true;
         xTaskNotifyGive(task);
     }
     S.agent.status = AGENT_IDLE;

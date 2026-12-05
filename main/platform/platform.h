@@ -38,7 +38,10 @@ int photos_list(char names[][24], int max);
 bool photos_new_path(char *path, size_t len, char name[24]); /* false when full */
 /* Stores a 466 x 466 JPEG; NULL, or a one-word reason. Writes flash. */
 const char *photo_add(const uint8_t *jpg, size_t len, char name[24]);
+/* Validates & atomically moves a staged JPEG file into the photo library. */
+const char *photo_commit_file(const char *tmp_path, size_t len, char name[24]);
 bool photo_remove(const char *name);
+bool photo_has_space(size_t len);
 /* True if the JPEG file at this path is one the watch can show (466 x 466). */
 bool photo_file_fits(const char *path);
 
@@ -62,7 +65,7 @@ void net_acquire(uint8_t reason);
 void net_release(uint8_t reason);
 bool net_online(void);
 /* Leaves the home network for the camera's own Wi-Fi and back again. */
-bool net_join_camera(const char *ssid, const char *password);
+bool net_join_camera(const char *ssid, const char *password, volatile bool *cancel);
 void net_leave_camera(void);
 bool net_secret_get(const char *key, char *out, size_t len);
 /* Saves (or, for "", erases) a setup-page value; false if flash refused it or it is too long. */

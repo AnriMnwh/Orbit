@@ -11,6 +11,8 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "mdns.h"
@@ -26,14 +28,31 @@ static const char *TAG = "net";
 #define NTP_TIMEOUT_US (30 * 1000000ULL)
 
 static EventGroupHandle_t events;
+static SemaphoreHandle_t net_mux;
+static QueueHandle_t net_q;
 static esp_timer_handle_t retry_timer, setup_timer, ntp_timer;
-/* Written by the Wi-Fi event task or the LVGL task and polled by others (dns_task), so volatile. */
+/* Guarded by net_mux; volatile for fast read-only polls (net_online, dns_task). */
 static volatile bool wifi_up, want_link, online, setup_mode, camera_mode, sntp_started;
 static volatile bool joining, failed; /* a network picked on the watch is being tried / was refused */
 static uint8_t net_needs;
 static int join_tries;
 static char link_ssid[33], link_ip[16], setup_pass[12];
-static TaskHandle_t dns_task_handle;
+static volatile bool dns_running;
+
+enum { NET_CMD_RETRY, NET_CMD_NTP_DONE, NET_CMD_NTP_TIMEOUT, NET_CMD_SETUP_OFF };
+typedef struct {
+    int cmd;
+    time_t utc;
+} net_msg_t;
+
+static void net_lock(void)
+{
+    if (net_mux) xSemaphoreTakeRecursive(net_mux, portMAX_DELAY);
+}
+static void net_unlock(void)
+{
+    if (net_mux) xSemaphoreGiveRecursive(net_mux);
+}
 
 /* ---------------------------------------------------------------- secrets */
 
@@ -99,7 +118,7 @@ static void secret_load(int s)
         secrets[s].loaded = true;
     }
     portEXIT_CRITICAL(&secret_mux);
-    memset(tmp, 0, sizeof(tmp));
+    secure_zero(tmp, sizeof(tmp));
 }
 
 static void secrets_preload(void)
@@ -153,7 +172,12 @@ bool net_secret_set(const char *key, const char *value)
 static void wifi_apply(void *arg)
 {
     wifi_t *w = arg;
+    bool web_active = S.wifi.web_active;
+    char web_pin[sizeof(S.wifi.web_pin)];
+    memcpy(web_pin, S.wifi.web_pin, sizeof(web_pin));
     S.wifi = *w;
+    S.wifi.web_active = web_active;
+    memcpy(S.wifi.web_pin, web_pin, sizeof(S.wifi.web_pin));
     free(w);
     bus_emit(EVT_WIFI, NULL);
 }
@@ -162,6 +186,7 @@ static void publish(void)
 {
     wifi_t *w = calloc(1, sizeof(*w));
     if (!w) return;
+    net_lock();
     w->connected = online && !camera_mode;
     w->setup_mode = setup_mode;
     strlcpy(w->ssid, link_ssid, sizeof(w->ssid));
@@ -169,6 +194,7 @@ static void publish(void)
     strlcpy(w->setup_pass, setup_pass, sizeof(w->setup_pass));
     w->joining = joining;
     w->failed = failed;
+    net_unlock();
     if (!ui_post(wifi_apply, w)) free(w);
 }
 
@@ -181,8 +207,8 @@ bool net_online(void)
 
 static void on_time_sync(struct timeval *tv)
 {
-    clock_set(tv->tv_sec, 0, false);
-    net_release(NET_NEED_NTP);
+    net_msg_t m = {.cmd = NET_CMD_NTP_DONE, .utc = tv->tv_sec};
+    if (net_q) xQueueSend(net_q, &m, 0);
 }
 
 static void sntp_begin(void)
@@ -198,23 +224,23 @@ static void sntp_begin(void)
 static void retry_cb(void *arg)
 {
     LV_UNUSED(arg);
-    if (want_link && !online) esp_wifi_connect();
+    net_msg_t m = {.cmd = NET_CMD_RETRY};
+    if (net_q) xQueueSend(net_q, &m, 0);
 }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     LV_UNUSED(arg);
+    net_lock();
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         if (want_link) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         online = false;
         link_ip[0] = 0;
         xEventGroupClearBits(events, GOT_IP);
-        /* A freshly typed password gets a few tries, then we say so instead
-         * of retrying a wrong password for ever. */
         if (joining && ++join_tries >= 4) {
             joining = false, failed = true, want_link = false;
-            net_secret_set("wifi_ssid", ""); /* it never worked, so do not keep it */
+            net_secret_set("wifi_ssid", "");
         }
         publish();
         if (want_link) {
@@ -231,6 +257,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         publish();
         ESP_LOGI(TAG, "joined %s as %s", link_ssid, link_ip);
     }
+    net_unlock();
 }
 
 /* ------------------------------------------------------------------- core */
@@ -239,9 +266,14 @@ static void set_station(const char *ssid, const char *password)
 {
     wifi_config_t c = {0};
     strlcpy((char *)c.sta.ssid, ssid, sizeof(c.sta.ssid));
-    strlcpy((char *)c.sta.password, password ? password : "", sizeof(c.sta.password));
+    if (password) {
+        size_t plen = strlen(password);
+        if (plen == 64) memcpy(c.sta.password, password, 64);
+        else strlcpy((char *)c.sta.password, password, sizeof(c.sta.password));
+    }
     c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     esp_wifi_set_config(WIFI_IF_STA, &c);
+    secure_zero(c.sta.password, sizeof(c.sta.password));
     strlcpy(link_ssid, ssid, sizeof(link_ssid));
 }
 
@@ -269,31 +301,39 @@ static void apply_mode(void)
 static void join_home(void)
 {
     char ssid[33], pass[65];
+    net_lock();
     camera_mode = false;
     bool have = net_secret_get("wifi_ssid", ssid, sizeof(ssid));
     want_link = have && (net_needs != 0 || joining);
     if (want_link) {
         net_secret_get("wifi_pass", pass, sizeof(pass));
         set_station(ssid, pass);
+        secure_zero(pass, sizeof(pass));
     } else {
         link_ssid[0] = 0;
     }
     apply_mode();
+    net_unlock();
+    secure_zero(ssid, sizeof(ssid));
     publish();
 }
 
 void net_acquire(uint8_t reason)
 {
+    net_lock();
     uint8_t prev = net_needs;
     net_needs |= reason;
     if (prev == 0 && net_needs != 0 && !camera_mode) join_home();
+    net_unlock();
 }
 
 void net_release(uint8_t reason)
 {
+    net_lock();
     uint8_t prev = net_needs;
     net_needs &= (uint8_t)~reason;
     if (prev != 0 && net_needs == 0 && !camera_mode && !joining && !setup_mode) join_home();
+    net_unlock();
 }
 
 void svc_wifi_enable(bool on)
@@ -305,13 +345,16 @@ void svc_wifi_enable(bool on)
 /* Called by the setup page after new credentials are saved. */
 void net_rejoin(void)
 {
+    net_lock();
     if (wifi_up) esp_wifi_disconnect();
     online = false;
     join_home();
+    net_unlock();
 }
 
-bool net_join_camera(const char *ssid, const char *password)
+bool net_join_camera(const char *ssid, const char *password, volatile bool *cancel)
 {
+    net_lock();
     camera_mode = true;
     want_link = true;
     if (wifi_up) esp_wifi_disconnect();
@@ -325,16 +368,26 @@ bool net_join_camera(const char *ssid, const char *password)
     } else {
         esp_wifi_connect();
     }
+    net_unlock();
     publish();
-    return xEventGroupWaitBits(events, GOT_IP, pdFALSE, pdTRUE, pdMS_TO_TICKS(15000)) & GOT_IP;
+    for (int i = 0; i < 60; i++) {
+        if (cancel && *cancel) return false;
+        if (xEventGroupWaitBits(events, GOT_IP, pdFALSE, pdTRUE, pdMS_TO_TICKS(250)) & GOT_IP) return true;
+    }
+    return false;
 }
 
 void net_leave_camera(void)
 {
-    if (!camera_mode) return;
+    net_lock();
+    if (!camera_mode) {
+        net_unlock();
+        return;
+    }
     if (wifi_up) esp_wifi_disconnect();
     online = false;
     join_home();
+    net_unlock();
 }
 
 /* ---------------------------------------------------------- setup hotspot */
@@ -348,10 +401,10 @@ static void dns_task(void *arg)
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(53), .sin_addr.s_addr = htonl(INADDR_ANY)};
     if (sock < 0 || bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         if (sock >= 0) close(sock);
-        dns_task_handle = NULL;
+        dns_running = false;
         vTaskDelete(NULL);
     }
-    struct timeval tv = {.tv_sec = 1};
+    struct timeval tv = {.tv_sec = 0, .tv_usec = 250000};
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     static uint8_t pkt[300];
     while (setup_mode) {
@@ -374,14 +427,18 @@ static void dns_task(void *arg)
         sendto(sock, pkt, (size_t)q + sizeof(answer), 0, (struct sockaddr *)&from, flen);
     }
     close(sock);
-    dns_task_handle = NULL;
+    dns_running = false;
     vTaskDelete(NULL);
 }
 
 static void setup_begin(void *arg)
 {
     bool on = (uintptr_t)arg;
-    if (on == setup_mode) return;
+    net_lock();
+    if (on == setup_mode) {
+        net_unlock();
+        return;
+    }
     setup_mode = on;
     if (on) {
         snprintf(setup_pass, sizeof(setup_pass), "%08u", (unsigned)(esp_random() % 100000000u));
@@ -390,13 +447,13 @@ static void setup_begin(void *arg)
         strlcpy((char *)ap.ap.password, setup_pass, sizeof(ap.ap.password));
         esp_err_t ap_err = esp_wifi_set_mode(WIFI_MODE_APSTA);
         if (ap_err == ESP_OK) ap_err = esp_wifi_set_config(WIFI_IF_AP, &ap);
-        memset(ap.ap.password, 0, sizeof(ap.ap.password));
+        secure_zero(ap.ap.password, sizeof(ap.ap.password));
         if (ap_err != ESP_OK) {
-            /* Without the password the hotspot would come up open, so do not start it. */
             ESP_LOGE(TAG, "hotspot config rejected: %s", esp_err_to_name(ap_err));
             setup_mode = false;
-            setup_pass[0] = 0;
+            secure_zero(setup_pass, sizeof(setup_pass));
             apply_mode();
+            net_unlock();
             publish();
             return;
         }
@@ -405,7 +462,10 @@ static void setup_begin(void *arg)
             esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
             wifi_up = true;
         }
-        if (!dns_task_handle) xTaskCreate(dns_task, "dns", 3072, NULL, 4, &dns_task_handle);
+        if (!dns_running) {
+            dns_running = true;
+            if (xTaskCreate(dns_task, "dns", 3072, NULL, 4, NULL) != pdPASS) dns_running = false;
+        }
         if (setup_timer) {
             esp_timer_stop(setup_timer);
             esp_timer_start_once(setup_timer, SETUP_IDLE_US);
@@ -414,6 +474,7 @@ static void setup_begin(void *arg)
         if (setup_timer) esp_timer_stop(setup_timer);
         apply_mode();
     }
+    net_unlock();
     publish();
 }
 
@@ -451,15 +512,18 @@ static void scan_task(void *arg)
     LV_UNUSED(arg);
     scan_result_t *r = calloc(1, sizeof(*r));
     /* Scanning needs the radio in station mode, even with no network saved. */
+    net_lock();
+    bool started_for_scan = false;
     if (!wifi_up) {
         esp_wifi_set_mode(WIFI_MODE_STA);
         wifi_up = esp_wifi_start() == ESP_OK;
+        started_for_scan = wifi_up;
     }
+    net_unlock();
     wifi_scan_config_t cfg = {.show_hidden = false};
     uint16_t n = 24;
     wifi_ap_record_t *aps = calloc(n, sizeof(*aps));
     if (r && aps && esp_wifi_scan_start(&cfg, true) == ESP_OK && esp_wifi_scan_get_ap_records(&n, aps) == ESP_OK) {
-        /* Results come strongest first; keep the first sighting of each name. */
         for (int i = 0; i < n && r->count < WIFI_SCAN_MAX; i++) {
             bool seen = !aps[i].ssid[0];
             for (int k = 0; k < r->count && !seen; k++) seen = strcmp(r->nets[k].ssid, (const char *)aps[i].ssid) == 0;
@@ -471,6 +535,11 @@ static void scan_task(void *arg)
         }
     }
     free(aps);
+    if (started_for_scan) {
+        net_lock();
+        if (!want_link && !setup_mode && !joining && net_needs == 0) apply_mode();
+        net_unlock();
+    }
     if (r && !ui_post(scan_apply, r)) free(r);
     vTaskDelete(NULL);
 }
@@ -493,7 +562,10 @@ static void join_task(void *arg)
     join_t *j = arg;
     net_secret_set("wifi_ssid", j->ssid);
     net_secret_set("wifi_pass", j->pass);
+    net_lock();
     joining = j->ssid[0] != 0, failed = false, join_tries = 0;
+    net_unlock();
+    secure_zero(j, sizeof(*j));
     free(j);
     net_rejoin();
     vTaskDelete(NULL);
@@ -505,7 +577,10 @@ void svc_wifi_join(const char *ssid, const char *password)
     if (!j) return;
     strlcpy(j->ssid, ssid, sizeof(j->ssid));
     strlcpy(j->pass, password ? password : "", sizeof(j->pass));
-    if (xTaskCreate(join_task, "wifi-join", 4096, j, 4, NULL) != pdPASS) free(j);
+    if (xTaskCreate(join_task, "wifi-join", 4096, j, 4, NULL) != pdPASS) {
+        secure_zero(j, sizeof(*j));
+        free(j);
+    }
 }
 
 void svc_wifi_forget(void)
@@ -517,24 +592,52 @@ bool svc_configured(int what)
 {
     static const char *const keys[] = {[HAS_WIFI] = "wifi_ssid", [HAS_AI_KEY] = "ai_key", [HAS_CAMERA] = "cam_ssid"};
     char value[200];
-    return what >= 0 && what <= HAS_CAMERA && net_secret_get(keys[what], value, sizeof(value));
+    bool ok = what >= 0 && what <= HAS_CAMERA && net_secret_get(keys[what], value, sizeof(value));
+    secure_zero(value, sizeof(value));
+    return ok;
+}
+
+static void net_worker_task(void *arg)
+{
+    LV_UNUSED(arg);
+    net_msg_t m;
+    for (;;) {
+        if (xQueueReceive(net_q, &m, portMAX_DELAY) != pdTRUE) continue;
+        if (m.cmd == NET_CMD_RETRY) {
+            net_lock();
+            if (want_link && !online && wifi_up) esp_wifi_connect();
+            net_unlock();
+        } else if (m.cmd == NET_CMD_NTP_DONE) {
+            clock_set(m.utc, 0, false);
+            net_release(NET_NEED_NTP);
+        } else if (m.cmd == NET_CMD_NTP_TIMEOUT) {
+            net_release(NET_NEED_NTP);
+        } else if (m.cmd == NET_CMD_SETUP_OFF) {
+            setup_begin((void *)0);
+        }
+    }
 }
 
 static void setup_timeout_cb(void *arg)
 {
     LV_UNUSED(arg);
-    svc_wifi_setup_mode(false);
+    net_msg_t m = {.cmd = NET_CMD_SETUP_OFF};
+    if (net_q) xQueueSend(net_q, &m, 0);
 }
 
 static void ntp_timeout_cb(void *arg)
 {
     LV_UNUSED(arg);
-    net_release(NET_NEED_NTP);
+    net_msg_t m = {.cmd = NET_CMD_NTP_TIMEOUT};
+    if (net_q) xQueueSend(net_q, &m, 0);
 }
 
 void net_init(void)
 {
     secrets_preload();
+    net_mux = xSemaphoreCreateRecursiveMutex();
+    net_q = xQueueCreate(8, sizeof(net_msg_t));
+    xTaskCreate(net_worker_task, "net-work", 4096, NULL, 4, NULL);
     events = xEventGroupCreate();
     esp_netif_create_default_wifi_sta();
     esp_netif_create_default_wifi_ap();

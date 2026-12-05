@@ -336,8 +336,9 @@ typedef struct {
 static void loader_step(lv_timer_t *t)
 {
     loader_t *ld = lv_timer_get_user_data(t);
+    if (!ld || !ld->box || lv_obj_has_flag(ld->box, LV_OBJ_FLAG_HIDDEN)) return;
     int32_t w = lv_obj_get_width(ld->box);
-    if (w <= 0) w = 280;
+    if (w <= 0) w = 220;
     ld->tick = (ld->tick + 1) % 60;
     lv_color_t acc = ui_accent();
     for (int i = 0; i < 5; i++) {
@@ -364,7 +365,7 @@ static void loader_free(lv_event_t *e)
 
 lv_obj_t *ui_metro_loader(lv_obj_t *parent)
 {
-    lv_obj_t *box = ui_box(parent, 280, 6);
+    lv_obj_t *box = ui_box(parent, 220, 6);
     loader_t *ld = lv_malloc(sizeof(*ld));
     if (!ld) return box;
     ld->box = box;
@@ -428,6 +429,15 @@ static void time_text_tick(lv_timer_t *t)
     ui_label_set(lv_timer_get_user_data(t), buf);
 }
 
+static void time_text_theme(evt_t e, void *data, void *user)
+{
+    LV_UNUSED(data);
+    if (e != EVT_SETTINGS) return;
+    lv_obj_t *l = user;
+    lv_obj_set_style_bg_color(l, C_BG, 0);
+    lv_obj_set_style_text_color(l, C_DIM, 0);
+}
+
 lv_obj_t *ui_time_text(lv_obj_t *screen)
 {
     lv_obj_t *l = ui_label(screen, "", F14, C_DIM);
@@ -436,6 +446,7 @@ lv_obj_t *ui_time_text(lv_obj_t *screen)
     lv_obj_set_style_pad_hor(l, 8, 0);
     lv_obj_set_style_pad_ver(l, 2, 0);
     lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 8);
+    bus_watch(l, time_text_theme, l);
     lv_timer_t *t = ui_timer_visual(l, time_text_tick, 5000, l);
     time_text_tick(t);
     return l;

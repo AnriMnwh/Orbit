@@ -85,6 +85,10 @@ class PhotoStore private constructor(context: Context) {
             decoder.setTargetSampleSize(maxOf(1, smaller / (SIZE * 2)))
         }
         val jpeg = Art.jpeg(Art.fit(bitmap, SIZE, SIZE), MAX_BYTES)
+        if (jpeg.size > MAX_BYTES) {
+            Log.w("OrbitPhotos", "photo ${jpeg.size} bytes exceeds $MAX_BYTES limit")
+            return false
+        }
         val key = Link.crc32Hex(jpeg)
         synchronized(this) {
             if (items.value.none { it.key == key }) {
@@ -98,8 +102,13 @@ class PhotoStore private constructor(context: Context) {
         false
     }
 
+    /** Marks [key] as stored on the watch under [watchName]. Returns false if it was removed mid-upload. */
     @Synchronized
-    fun markSent(key: String, watchName: String) = save(items.value.map { if (it.key == key) it.copy(watchName = watchName) else it })
+    fun markSent(key: String, watchName: String): Boolean {
+        if (items.value.none { it.key == key }) return false
+        save(items.value.map { if (it.key == key) it.copy(watchName = watchName) else it })
+        return true
+    }
 
     /** The watch said this picture is one it cannot use, so it is not offered again. */
     @Synchronized
@@ -201,7 +210,11 @@ class PhotoRelay(private val store: PhotoStore, private val handler: Handler, pr
         handler.removeCallbacks(gaveUp)
         sending = null
         if (json.optBoolean("ok")) {
-            store.markSent(key, json.optString("name", key))
+            val watchName = json.optString("name", key)
+            if (!store.markSent(key, watchName)) {
+                // Removed on the phone while in flight: remove the orphan from the watch too.
+                link.send(Messages.photoDelete(watchName))
+            }
             return pump()
         }
         val why = json.optString("why")

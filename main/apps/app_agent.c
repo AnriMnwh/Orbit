@@ -177,7 +177,7 @@ static void agent_event(evt_t e, void *data, void *user)
 
 static void agent_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != a_scr) return;
     if (S.agent.status != AGENT_IDLE) svc_agent_cancel();
     a_scr = a_ring = a_kicker = a_heard = a_text = a_hint = a_loader = NULL;
 }

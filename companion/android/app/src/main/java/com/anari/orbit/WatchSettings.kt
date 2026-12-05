@@ -43,8 +43,8 @@ internal fun WatchSettings(config: WatchConfig) {
     Picker("Screen rests after", listOf("8 s", "12 s", "20 s", "30 s", "1 min"), timeouts.indexOf(config.timeoutSeconds)) {
         Hub.service?.configure("timeout", timeouts[it])
     }
-    val goals = listOf(5000, 8000, 10000, 12000)
-    Picker("Daily step goal", listOf("5,000", "8,000", "10,000", "12,000"), goals.indexOf(config.stepGoal)) {
+    val goals = listOf(4000, 6000, 8000, 10000, 12000)
+    Picker("Daily step goal", listOf("4,000", "6,000", "8,000", "10,000", "12,000"), goals.indexOf(config.stepGoal)) {
         Hub.service?.configure("goal", goals[it])
     }
 }

@@ -117,7 +117,7 @@ class LinkService : Service(), WatchLink.Events {
             link.close()
             thread.quitSafely()
         }
-        Hub.state.update { WatchState(address = settings.watchAddress) }
+        Hub.state.update { WatchState(address = settings.watchAddress, steps = it.steps) }
         super.onDestroy()
     }
 
@@ -178,7 +178,18 @@ class LinkService : Service(), WatchLink.Events {
         photos.stop()
         ring(false)
         locate(false)
-        Hub.state.update { it.copy(connected = false, orbitLink = false, assistant = "", caps = emptySet(), ota = null) }
+        Hub.state.update {
+            it.copy(
+                connected = false,
+                orbitLink = false,
+                assistant = "",
+                track = "",
+                artist = "",
+                art = null,
+                caps = emptySet(),
+                ota = null,
+            )
+        }
         showStatus(R.string.link_waiting)
     }
 
@@ -200,8 +211,6 @@ class LinkService : Service(), WatchLink.Events {
                 } else {
                     null
                 }
-                agent.enabled = "agent" in both && link.hasBulk
-                agent.linkUp()
                 Hub.state.update { it.copy(orbitLink = true, caps = both, firmware = json.optString("fw", it.firmware)) }
                 media.refresh()
                 daily.caps = both

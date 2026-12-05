@@ -97,13 +97,37 @@ object Link {
         return text.substring(0, end)
     }
 
-    /** Breaks a long reply at spaces so each piece fits comfortably in one line. */
-    fun chunkText(text: String, maxChars: Int): List<String> {
+    /** Shortens text to at most [maxBytes] UTF-8 bytes without splitting any codepoint or surrogate pair. */
+    fun clipUtf8(text: String, maxBytes: Int): String {
+        if (maxBytes <= 0 || text.isEmpty()) return ""
+        if (text.toByteArray(Charsets.UTF_8).size <= maxBytes) return text
+        var bytes = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val charLen = Character.charCount(cp)
+            val utf8Len = when {
+                cp <= 0x7F -> 1
+                cp <= 0x7FF -> 2
+                cp <= 0xFFFF -> 3
+                else -> 4
+            }
+            if (bytes + utf8Len > maxBytes) break
+            bytes += utf8Len
+            i += charLen
+        }
+        return text.substring(0, i)
+    }
+
+    /** Breaks a long reply at spaces so each piece fits comfortably in one line (bounded by UTF-8 bytes). */
+    fun chunkText(text: String, maxBytes: Int): List<String> {
         val out = ArrayList<String>()
         var rest = text.trim()
-        while (rest.length > maxChars) {
-            var cut = rest.lastIndexOf(' ', maxChars)
-            if (cut < maxChars / 2) cut = clip(rest, maxChars).length
+        while (rest.toByteArray(Charsets.UTF_8).size > maxBytes) {
+            val clipped = clipUtf8(rest, maxBytes)
+            var cut = clipped.lastIndexOf(' ')
+            if (cut < clipped.length / 2) cut = clipped.length
+            if (cut <= 0) break
             out += rest.substring(0, cut)
             rest = rest.substring(cut)
         }

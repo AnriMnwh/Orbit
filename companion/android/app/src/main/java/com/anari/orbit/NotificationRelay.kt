@@ -13,7 +13,6 @@ import android.util.Log
 import com.anari.orbit.link.Link
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Forwards the phone's notifications and incoming calls to the watch, and
@@ -27,7 +26,17 @@ class NotificationRelay : NotificationListenerService() {
     private val keyById = ConcurrentHashMap<Int, String>()
     private val lastText = ConcurrentHashMap<String, String>()
     private val labels = ConcurrentHashMap<String, String>()
-    private val nextId = AtomicInteger(1)
+
+    /** Deterministic positive ID derived from Android's notification key (avoids post-restart collisions). */
+    private fun idFor(key: String): Int = idByKey.computeIfAbsent(key) {
+        var candidate = (key.hashCode() and 0x7FFFFFFF).let { if (it == 0) 1 else it }
+        while (true) {
+            val owner = keyById.putIfAbsent(candidate, key)
+            if (owner == null || owner == key) return@computeIfAbsent candidate
+            candidate = if (candidate == Int.MAX_VALUE) 1 else candidate + 1
+        }
+        candidate
+    }
 
     @Volatile private var ringingKey: String? = null
     private val settings by lazy { Settings(this) }
@@ -53,7 +62,7 @@ class NotificationRelay : NotificationListenerService() {
             if (ringing) {
                 ringingKey = sbn.key
                 val who = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-                service.send(JSONObject().put("t", "call").put("cmd", "incoming").put("name", Link.clip(who, 39)))
+                service.send(JSONObject().put("t", "call").put("cmd", "incoming").put("name", Link.clipUtf8(who, 39)))
             } else if (sbn.key == ringingKey) {
                 ringingKey = null
                 service.send(JSONObject().put("t", "call").put("cmd", "start"))
@@ -78,13 +87,13 @@ class NotificationRelay : NotificationListenerService() {
         // Apps often post the same notification again; the watch should buzz once.
         if (lastText.put(sbn.key, "$title\n$body") == "$title\n$body") return
 
-        val id = idByKey.getOrPut(sbn.key) { nextId.getAndIncrement().also { keyById[it] = sbn.key } }
+        val id = idFor(sbn.key)
         // Field lengths match what the watch keeps (main/core/orbit.h).
         service.send(
             JSONObject().put("t", "notify").put("id", id)
-                .put("src", Link.clip(app, 23))
-                .put("title", Link.clip(title, 47))
-                .put("body", Link.clip(body, 159))
+                .put("src", Link.clipUtf8(app, 23))
+                .put("title", Link.clipUtf8(title, 47))
+                .put("body", Link.clipUtf8(body, 159))
                 .put("reply", replyAction(notification) != null),
         )
     }

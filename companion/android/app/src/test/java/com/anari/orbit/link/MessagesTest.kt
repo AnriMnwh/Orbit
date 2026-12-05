@@ -268,4 +268,71 @@ class MessagesTest {
         assertEquals(0, restored.recent(start, 1)[0].second)
         assertEquals(200, restored.recent(start.plusDays(199), 1)[0].second)
     }
+
+    @Test
+    fun `watch config clamps out-of-range values and deduplicates faces`() {
+        val defaults = WatchConfig()
+        assertEquals(1, defaults.alwaysOn)
+        assertEquals(listOf("Classic", "Minimal", "Sport"), WatchConfig.FACE_STYLES[1])
+        assertEquals(listOf("Bottom", "Top", "Compact"), WatchConfig.FACE_STYLES[3])
+
+        val clamped = defaults.merge(
+            JSONObject(
+                """{"brightness":999,"aod":9,"timeout":1,"goal":999999,"face":99,"accent":-4,"compL":-1,"compR":50,"faces":[2,2,99,-1,0],"styles":[5,-2,1]}""",
+            ),
+        )
+        assertEquals(100, clamped.brightness)
+        assertEquals(2, clamped.alwaysOn)
+        assertEquals(5, clamped.timeoutSeconds)
+        assertEquals(60000, clamped.stepGoal)
+        assertEquals(WatchConfig.FACES.lastIndex, clamped.face)
+        assertEquals(0, clamped.accent)
+        assertEquals(0, clamped.compLeft)
+        assertEquals(WatchConfig.COMPLICATIONS.lastIndex, clamped.compRight)
+        assertEquals(listOf(2, 0), clamped.faces)
+        assertEquals(listOf(2, 0, 1, 0, 0, 0), clamped.styles)
+    }
+
+    @Test
+    fun `non-finite coordinates and temperatures never crash`() {
+        assertEquals(0.0, Messages.coarse(Double.NaN), 1e-9)
+        assertEquals(0.0, Messages.coarse(Double.POSITIVE_INFINITY), 1e-9)
+        val place = Messages.place(Double.NaN, Double.NEGATIVE_INFINITY)
+        assertEquals(0.0, place.getDouble("lat"), 1e-9)
+        assertEquals(0.0, place.getDouble("lon"), 1e-9)
+
+        val report = WeatherReport(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0)
+        assertEquals("Clear", report.summary)
+        val weatherMsg = Messages.weather(report)
+        assertEquals(273.15, weatherMsg.getDouble("temp"), 0.01)
+    }
+
+    @Test
+    fun `multi-byte utf8 agenda and replies stay within watch byte limits`() {
+        val emojiTitle = "🎉".repeat(20) // 80 UTF-8 bytes
+        val cjkLoc = "東京渋谷".repeat(10) // 120 UTF-8 bytes
+        val line = Messages.agenda(listOf(AgendaEvent(100, 200, emojiTitle, cjkLoc, false)))[0]
+        assertTrue(line.getString("title").toByteArray(Charsets.UTF_8).size <= 40)
+        assertTrue(line.getString("loc").toByteArray(Charsets.UTF_8).size <= 30)
+
+        val replies = Messages.replies(listOf("👍".repeat(10))).getJSONArray("list")
+        assertTrue(replies.getString(0).toByteArray(Charsets.UTF_8).size <= 24)
+    }
+
+    @Test
+    fun `calendar handles dst spring-forward and fall-back transitions cleanly`() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        // 2026-03-08 is US spring-forward; 2026-11-01 is US fall-back.
+        val rows = listOf(
+            Agenda.Row(utc("2026-03-08T06:30:00Z"), utc("2026-03-08T08:30:00Z"), "Spring shift", "", false),
+            Agenda.Row(utc("2026-11-01T05:30:00Z"), utc("2026-11-01T07:30:00Z"), "Fall shift", "", false),
+            allDay("2026-03-08", "DST Sunday"),
+        )
+        assertEquals(listOf(8), Agenda.busyDays(rows, java.time.YearMonth.of(2026, 3), zone))
+        assertEquals(listOf(1), Agenda.busyDays(rows, java.time.YearMonth.of(2026, 11), zone))
+        assertEquals(
+            listOf("DST Sunday", "Spring shift"),
+            Agenda.onDate(rows, LocalDate.parse("2026-03-08"), zone).map { it.title },
+        )
+    }
 }

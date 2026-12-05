@@ -112,7 +112,7 @@ static void gallery_open(lv_event_t *e)
 enum { ED_COLOUR, ED_STYLE, ED_COMPS, ED_SLOT };
 static face_t ed_faces[3];
 static uint8_t ed_kind[3];
-static lv_obj_t *ed_style_lbl, *ed_comp_lbl[2];
+static lv_obj_t *ed_style_lbl, *ed_comp_lbl[2], *ed_done_btn, *ed_hdr[3], *ed_swatches[ACCENT_COUNT];
 
 static void edit_refresh_previews(void)
 {
@@ -139,6 +139,21 @@ static void edit_accent(lv_event_t *e)
 {
     CFG.accent = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
     settings_changed();
+    lv_color_t acc = ui_accent(), on_acc = ui_on_accent();
+    for (int c = 0; c < ACCENT_COUNT; c++) {
+        if (!ed_swatches[c]) continue;
+        lv_obj_set_style_border_width(ed_swatches[c], c == CFG.accent ? 3 : 0, 0);
+        lv_obj_set_style_border_color(ed_swatches[c], C_TEXT, 0);
+        lv_obj_set_style_border_opa(ed_swatches[c], LV_OPA_COVER, 0);
+    }
+    for (int p = 0; p < 3; p++) {
+        if (ed_hdr[p]) lv_obj_set_style_text_color(ed_hdr[p], acc, 0);
+    }
+    if (ed_done_btn) {
+        lv_obj_set_style_bg_color(ed_done_btn, acc, 0);
+        lv_obj_t *lbl = lv_obj_get_child(ed_done_btn, 0);
+        if (lbl) lv_obj_set_style_text_color(lbl, on_acc, 0);
+    }
     edit_refresh_previews();
 }
 
@@ -183,6 +198,9 @@ static void edit_build(void)
     pk_editing = true;
     lv_obj_clean(pk_scr);
     memset(ed_faces, 0, sizeof(ed_faces));
+    memset(ed_hdr, 0, sizeof(ed_hdr));
+    memset(ed_swatches, 0, sizeof(ed_swatches));
+    ed_done_btn = NULL;
     ed_style_lbl = NULL;
     ed_comp_lbl[0] = ed_comp_lbl[1] = NULL;
 
@@ -211,6 +229,7 @@ static void edit_build(void)
         ed_faces[p].photo_index = wf_photo_index();
 
         lv_obj_t *hdr = ui_label(page, titles[ed_kind[p]], F14, ui_accent());
+        ed_hdr[p] = hdr;
         lv_obj_set_style_bg_color(hdr, C_BG, 0);
         lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, 0);
         lv_obj_set_style_pad_hor(hdr, 10, 0);
@@ -230,6 +249,7 @@ static void edit_build(void)
             lv_obj_align(grid, LV_ALIGN_BOTTOM_MID, 0, -76);
             for (int c = 0; c < ACCENT_COUNT; c++) {
                 lv_obj_t *sq = ui_tile(grid, 44, 44, ui_accent_at(c), edit_accent, (void *)(uintptr_t)c);
+                ed_swatches[c] = sq;
                 if (c == CFG.accent) {
                     lv_obj_set_style_border_width(sq, 3, 0);
                     lv_obj_set_style_border_color(sq, C_TEXT, 0);
@@ -261,6 +281,7 @@ static void edit_build(void)
     }
 
     lv_obj_t *done = ui_flat_btn(pk_scr, "Done", true, edit_done, NULL);
+    ed_done_btn = done;
     lv_obj_set_size(done, 148, 44);
     lv_obj_align(done, LV_ALIGN_BOTTOM_MID, 0, -22);
     edit_refresh_previews();
@@ -341,7 +362,7 @@ static bool picker_back(void)
 
 static void picker_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != pk_scr) return;
     pk_scr = NULL;
     pk_editing = false;
 }

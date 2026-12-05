@@ -23,11 +23,13 @@ static const char *TAG = "storage";
 
 static wl_handle_t wl = WL_INVALID_HANDLE;
 static bool mounted;
-static SemaphoreHandle_t lock; /* guards the photo list below */
+static SemaphoreHandle_t lock;       /* guards the photo list below */
+static SemaphoreHandle_t write_lock; /* serializes photo file writes/deletes across HTTP & BLE */
 
 void storage_init(void)
 {
     lock = xSemaphoreCreateMutex();
+    write_lock = xSemaphoreCreateMutex();
     esp_vfs_fat_mount_config_t cfg = {
         .format_if_mount_failed = true,
         .max_files = 6,
@@ -67,7 +69,9 @@ static void empty_dir(const char *dir)
 void svc_clear(int what)
 {
     if (what == CLEAR_PHOTOS) {
+        if (write_lock) xSemaphoreTake(write_lock, portMAX_DELAY);
         empty_dir(PHOTO_DIR);
+        if (write_lock) xSemaphoreGive(write_lock);
         photos_changed();
     } else if (what == CLEAR_MAPS) {
         empty_dir(TILE_DIR);
@@ -82,9 +86,12 @@ void svc_clear(int what)
 static char names[PHOTO_MAX][24];
 static int count = -1; /* -1: not scanned yet */
 
-static uint16_t *pixels; /* one decoded photo, 466 x 466 RGB565 */
-static lv_image_dsc_t dsc;
-static int decoded = -1;
+#define PHOTO_CACHE 2
+static uint16_t *pixels[PHOTO_CACHE]; /* two decoded 466 x 466 RGB565 slots */
+static lv_image_dsc_t dsc[PHOTO_CACHE];
+static int decoded[PHOTO_CACHE] = {-1, -1};
+static uint32_t dec_used[PHOTO_CACHE];
+static uint32_t dec_stamp;
 
 static int by_name(const void *a, const void *b)
 {
@@ -125,7 +132,7 @@ int photos_list(char out[][24], int max)
 static void photos_apply(void *arg)
 {
     LV_UNUSED(arg);
-    decoded = -1;
+    for (int i = 0; i < PHOTO_CACHE; i++) decoded[i] = -1;
     bus_emit(EVT_PHOTOS, NULL);
 }
 
@@ -217,6 +224,12 @@ bool photos_new_path(char *path, size_t len, char name[24])
     return true;
 }
 
+bool photo_has_space(size_t len)
+{
+    uint64_t total = 0, free_bytes = 0;
+    return mounted && esp_vfs_fat_info(DATA_DIR, &total, &free_bytes) == ESP_OK && free_bytes >= len + 32 * 1024;
+}
+
 /* Adds a 466 x 466 JPEG held in memory to the library and reports the name
  * it was given. Returns NULL, or a one-word reason it was refused. It writes
  * to flash, so never call it on the LVGL thread or a task whose stack is in
@@ -224,22 +237,43 @@ bool photos_new_path(char *path, size_t len, char name[24])
 const char *photo_add(const uint8_t *jpg, size_t len, char name[24])
 {
     char path[64];
-    uint64_t total = 0, free_bytes = 0;
     if (!mounted) return "storage";
     if (!jpeg_fits(jpg, len, SCR, SCR)) return "bad";
-    if (!photos_new_path(path, sizeof(path), name)) return "full";
-    if (esp_vfs_fat_info(DATA_DIR, &total, &free_bytes) != ESP_OK || free_bytes < len + 32 * 1024) return "space";
-
-    FILE *f = fopen(path, "wb");
-    if (!f) return "storage";
-    bool ok = fwrite(jpg, 1, len, f) == len;
-    ok = fclose(f) == 0 && ok;
-    if (!ok) {
-        unlink(path);
-        return "storage";
+    if (write_lock) xSemaphoreTake(write_lock, portMAX_DELAY);
+    const char *err = NULL;
+    if (!photos_new_path(path, sizeof(path), name)) err = "full";
+    else if (!photo_has_space(len)) err = "space";
+    else {
+        const char *tmp = PHOTO_DIR "/ble.tmp";
+        FILE *f = fopen(tmp, "wb");
+        if (!f) err = "storage";
+        else {
+            bool ok = fwrite(jpg, 1, len, f) == len;
+            ok = fclose(f) == 0 && ok;
+            if (!ok || rename(tmp, path) != 0) {
+                unlink(tmp);
+                err = "storage";
+            }
+        }
     }
-    photos_changed();
-    return NULL;
+    if (write_lock) xSemaphoreGive(write_lock);
+    if (!err) photos_changed();
+    return err;
+}
+
+const char *photo_commit_file(const char *tmp_path, size_t len, char name[24])
+{
+    char path[64];
+    if (!mounted) return "storage";
+    if (!photo_file_fits(tmp_path)) return "bad";
+    if (write_lock) xSemaphoreTake(write_lock, portMAX_DELAY);
+    const char *err = NULL;
+    if (!photos_new_path(path, sizeof(path), name)) err = "full";
+    else if (!photo_has_space(len)) err = "space";
+    else if (rename(tmp_path, path) != 0) err = "storage";
+    if (write_lock) xSemaphoreGive(write_lock);
+    if (!err) photos_changed();
+    return err;
 }
 
 /* Removes one photo by the name photo_add() or the setup page gave it. */
@@ -254,12 +288,14 @@ bool photo_remove(const char *name)
     }
     char path[64];
     snprintf(path, sizeof(path), PHOTO_DIR "/%s", name);
+    if (write_lock) xSemaphoreTake(write_lock, portMAX_DELAY);
     bool gone = unlink(path) == 0;
+    if (write_lock) xSemaphoreGive(write_lock);
     if (gone) photos_changed();
     return gone;
 }
 
-static bool decode(const char *path)
+static bool decode_to(const char *path, uint16_t *dst)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
@@ -269,7 +305,7 @@ static bool decode(const char *path)
     uint8_t *jpg = size > 0 && size <= JPEG_MAX_BYTES ? malloc((size_t)size) : NULL;
     bool ok = jpg && fread(jpg, 1, (size_t)size, f) == (size_t)size;
     fclose(f);
-    ok = ok && jpeg_to_rgb565(jpg, (size_t)size, SCR, SCR, pixels);
+    ok = ok && jpeg_to_rgb565(jpg, (size_t)size, SCR, SCR, dst);
     free(jpg);
     if (!ok) ESP_LOGW(TAG, "could not decode %s", path);
     return ok;
@@ -284,17 +320,26 @@ const lv_image_dsc_t *svc_photo(int index)
     xSemaphoreGive(lock);
     if (!valid) return NULL;
 
-    if (!pixels) pixels = jpeg_calloc_align(SCR * SCR * 2, 16);
-    if (!pixels) return NULL;
-    if (decoded != index) {
-        decoded = -1;
-        if (!decode(path)) return NULL;
-        decoded = index;
+    for (int i = 0; i < PHOTO_CACHE; i++) {
+        if (pixels[i] && decoded[i] == index) {
+            dec_used[i] = ++dec_stamp;
+            return &dsc[i];
+        }
     }
-    dsc = (lv_image_dsc_t){
+    int slot = 0;
+    for (int i = 1; i < PHOTO_CACHE; i++) {
+        if (!pixels[i] || dec_used[i] < dec_used[slot]) slot = i;
+    }
+    if (!pixels[slot]) pixels[slot] = jpeg_calloc_align(SCR * SCR * 2, 16);
+    if (!pixels[slot]) return NULL;
+    decoded[slot] = -1;
+    if (!decode_to(path, pixels[slot])) return NULL;
+    decoded[slot] = index;
+    dec_used[slot] = ++dec_stamp;
+    dsc[slot] = (lv_image_dsc_t){
         .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = SCR, .h = SCR, .stride = SCR * 2},
         .data_size = SCR * SCR * 2,
-        .data = (const uint8_t *)pixels,
+        .data = (const uint8_t *)pixels[slot],
     };
-    return &dsc;
+    return &dsc[slot];
 }

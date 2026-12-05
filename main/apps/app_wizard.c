@@ -73,7 +73,7 @@ static void wz_welcome(void)
 
 static void wz_wifi(void)
 {
-    char buf[80];
+    char buf[96];
     if (S.wifi.connected) {
         snprintf(buf, sizeof(buf), "Connected to %s. Your clock will sync automatically.", S.wifi.ssid);
         wz_frame("WI-FI", "you're online", buf);

@@ -22,7 +22,7 @@ class OpenAi(private val key: String) {
 
     /** Speech to text. [wav] is a complete WAV file. */
     fun transcribe(model: String, wav: ByteArray): String {
-        val cleanModel = model.replace("\r", "").replace("\n", "")
+        val cleanModel = model.filter { it.code in 0x20..0x7E && it != '"' && it != ';' }
         val boundary = "orbitboundary7d1c"
         val body = ByteArrayOutputStream()
         body.write(
@@ -49,11 +49,11 @@ class OpenAi(private val key: String) {
     /** Text to speech: raw 24 kHz mono 16-bit sound. */
     fun speech(model: String, voice: String, text: String): ByteArray {
         val request = JSONObject().put("model", model).put("voice", voice).put("input", text).put("response_format", "pcm")
-        return post("/audio/speech", "application/json", request.toString().toByteArray(), 30_000, MAX_SPEECH_BYTES)
+        return post("/audio/speech", "application/json", request.toString().toByteArray(), 20_000, MAX_SPEECH_BYTES)
     }
 
     private fun post(path: String, contentType: String, body: ByteArray, timeoutMs: Int, maxResponseBytes: Int): ByteArray {
-        if (key.any { it == '\r' || it == '\n' }) throw Failure("Invalid API key format")
+        if (key.any { it.code < 0x20 || it.code >= 0x7F }) throw Failure("Invalid API key format")
         val connection = URL(API + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"

@@ -202,4 +202,34 @@ class ProtocolTest {
     fun `little endian bytes become samples`() {
         assertArrayEquals(shortArrayOf(1, -2), Pcm.fromBytes(byteArrayOf(1, 0, 0xFE.toByte(), 0xFF.toByte())))
     }
+
+    @Test
+    fun `clipUtf8 respects byte limits without splitting multi-byte characters`() {
+        assertEquals("ab", Link.clipUtf8("ab😀cd", 5)) // 2 + 4 > 5
+        assertEquals("ab😀", Link.clipUtf8("ab😀cd", 6)) // 2 + 4 == 6
+        assertEquals("東京", Link.clipUtf8("東京渋谷", 8)) // 3 + 3 = 6 <= 8, +3 = 9 > 8
+        assertEquals("", Link.clipUtf8("😀", 3))
+        assertEquals("", Link.clipUtf8("abc", 0))
+    }
+
+    @Test
+    fun `line reader reassembles multi-byte utf8 split across packets`() {
+        val lines = ArrayList<String>()
+        val reader = LineReader { lines += it }
+        val payload = "{\"t\":\"x\",\"v\":\"café ☕ 🎉\"}\n".toByteArray(Charsets.UTF_8)
+        for (i in payload.indices step 2) {
+            reader.feed(payload.copyOfRange(i, minOf(i + 2, payload.size)))
+        }
+        assertEquals(listOf("{\"t\":\"x\",\"v\":\"café ☕ 🎉\"}"), lines)
+    }
+
+    @Test
+    fun `audio codec and pcm helpers handle empty and short edge inputs`() {
+        assertEquals(0, ImaAdpcm.decode(ByteArray(0)).size)
+        assertEquals(0, ImaAdpcm.decode(ByteArray(3)).size)
+        assertEquals(0, ImaAdpcm.encode(ShortArray(0), 64).size)
+        assertEquals(0, Pcm.fromBytes(ByteArray(1)).size)
+        assertEquals(1, Pcm.fromBytes(byteArrayOf(5, 0, 99)).size)
+        assertEquals(0, Pcm.resample(ShortArray(0), 24000, 16000).size)
+    }
 }

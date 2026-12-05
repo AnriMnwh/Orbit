@@ -205,6 +205,8 @@ static uint32_t card_id(lv_obj_t *card)
     return (uint32_t)(uintptr_t)lv_obj_get_user_data(card);
 }
 
+static bool card_dragged;
+
 static void card_event(lv_event_t *e)
 {
     lv_obj_t *card = lv_event_get_target_obj(e);
@@ -212,11 +214,14 @@ static void card_event(lv_event_t *e)
     lv_indev_t *indev = lv_indev_active();
     int tx = lv_obj_get_style_translate_x(card, 0);
 
-    if (code == LV_EVENT_PRESSING && indev && !lv_indev_get_scroll_obj(indev)) {
+    if (code == LV_EVENT_PRESSED) {
+        card_dragged = false;
+    } else if (code == LV_EVENT_PRESSING && indev && !lv_indev_get_scroll_obj(indev)) {
         lv_point_t v;
         lv_indev_get_vect(indev, &v);
         tx += v.x;
         if (LV_ABS(tx) < 6 && LV_ABS(v.x) <= LV_ABS(v.y)) return;
+        card_dragged = true;
         lv_obj_set_style_translate_x(card, tx, 0);
         lv_obj_set_style_opa(card, (lv_opa_t)(255 - LV_MIN(LV_ABS(tx), 200)), 0);
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
@@ -228,7 +233,7 @@ static void card_event(lv_event_t *e)
             lv_obj_set_style_translate_x(card, 0, 0);
             lv_obj_set_style_opa(card, LV_OPA_COVER, 0);
         }
-    } else if (code == LV_EVENT_SHORT_CLICKED && LV_ABS(tx) < 6) {
+    } else if (code == LV_EVENT_SHORT_CLICKED && !card_dragged && LV_ABS(tx) < 6) {
         uint32_t id = card_id(card);
         for (int i = 0; i < S.notif_count; i++) {
             if (S.notifs[i].id != id) continue;
@@ -472,6 +477,8 @@ static void start_music_toggle(lv_event_t *e)
     svc_media(MEDIA_TOGGLE);
 }
 
+static void start_refresh(void);
+
 static void start_alarm_toggle(lv_event_t *e)
 {
     lv_event_stop_bubbling(e);
@@ -479,7 +486,7 @@ static void start_alarm_toggle(lv_event_t *e)
     bool on = false;
     alarm_get(buf, sizeof(buf), &on);
     alarm_set_on(!on);
-    st_dirty = true;
+    start_refresh();
 }
 
 static void start_refresh(void)
@@ -927,13 +934,19 @@ static void jump_open(lv_event_t *e)
 
 static void launcher_build(void);
 
+static void launcher_rebuild_async(void *arg)
+{
+    LV_UNUSED(arg);
+    launcher_build();
+}
+
 static void launcher_toggle_view(lv_event_t *e)
 {
     LV_UNUSED(e);
     CFG.grid_launcher = !CFG.grid_launcher;
     settings_changed();
     shell_toast(CFG.grid_launcher ? "Tile grid" : "App list");
-    launcher_build();
+    lv_async_call(launcher_rebuild_async, NULL);
 }
 
 static void launcher_build(void)
@@ -1044,6 +1057,20 @@ const app_t app_launcher = {
 };
 
 /* ------------------------------------------------------------------- sync */
+
+bool home_close_veils(void)
+{
+    bool closed = false;
+    if (jump_veil) {
+        jump_close(NULL);
+        closed = true;
+    }
+    if (tile_ed_veil) {
+        tile_ed_close(NULL);
+        closed = true;
+    }
+    return closed;
+}
 
 void home_sync(void)
 {

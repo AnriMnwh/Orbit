@@ -171,6 +171,7 @@ void shell_show_tile(int col, int row);
 extern const char *const FACE_NAMES[FACE_COUNT];
 void shell_rebuild_tiles(void);
 void home_sync(void);
+bool home_close_veils(void);
 void shell_notification(const notif_t *n);
 void settings_open_page(const char *page);
 

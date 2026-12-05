@@ -126,7 +126,10 @@ class DailyRelay(
             Hub.state.update { it.copy(weather = "") }
             return
         }
-        val here = lastPosition() ?: return Hub.state.update { it.copy(weather = "Waiting for the phone's location") }
+        val here = lastPosition()?.takeIf {
+            it.latitude.isFinite() && it.longitude.isFinite() &&
+                it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0
+        } ?: return Hub.state.update { it.copy(weather = "Waiting for the phone's location") }
         val latitude = Messages.coarse(here.latitude)
         val longitude = Messages.coarse(here.longitude)
         if ("place" in caps) link.send(Messages.place(latitude, longitude))

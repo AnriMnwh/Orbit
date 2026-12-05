@@ -27,6 +27,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "platform.h"
@@ -363,6 +364,7 @@ typedef struct {
     uint8_t kind;
     bool more;
     int id;
+    uint32_t gen;
     char *text;   /* heard / reply / error text, or the tool's name */
     char *args;   /* tool arguments as JSON text */
     int16_t *pcm; /* reply speech, ready to play */
@@ -371,7 +373,9 @@ typedef struct {
 } event_t;
 
 static QueueHandle_t events;
+static SemaphoreHandle_t ev_mux;
 static volatile bool asking, agent_cancel;
+static volatile uint32_t speech_activity_ms, link_gen;
 
 /* On Bluetooth's task: reply speech is decoded as it arrives, then handed
  * over whole. */
@@ -387,7 +391,19 @@ static void event_free(event_t *e)
 
 static void event_send(event_t *e)
 {
-    if (!events || xQueueSend(events, e, 0) != pdTRUE) event_free(e);
+    e->gen = link_gen;
+    if (!events) {
+        event_free(e);
+        return;
+    }
+    bool sent = false;
+    if (ev_mux && xSemaphoreTake(ev_mux, pdMS_TO_TICKS(50)) == pdTRUE) {
+        sent = xQueueSend(events, e, 0) == pdTRUE;
+        xSemaphoreGive(ev_mux);
+    } else if (!ev_mux) {
+        sent = xQueueSend(events, e, 0) == pdTRUE;
+    }
+    if (!sent) event_free(e);
 }
 
 static void event_push(uint8_t kind, int id, bool more, const char *text, const char *args)
@@ -398,8 +414,14 @@ static void event_push(uint8_t kind, int id, bool more, const char *text, const 
 
 static void events_flush(void)
 {
+    if (!events) return;
     event_t e;
-    while (events && xQueueReceive(events, &e, 0) == pdTRUE) event_free(&e);
+    if (ev_mux && xSemaphoreTake(ev_mux, pdMS_TO_TICKS(100)) == pdTRUE) {
+        while (xQueueReceive(events, &e, 0) == pdTRUE) event_free(&e);
+        xSemaphoreGive(ev_mux);
+    } else if (!ev_mux) {
+        while (xQueueReceive(events, &e, 0) == pdTRUE) event_free(&e);
+    }
 }
 
 static void speech_drop(void)
@@ -416,6 +438,7 @@ static void speech_begin(cJSON *msg)
     speech_bytes = (isfinite(dlen) && dlen > 0.0 && dlen <= (double)SPEECH_MAX) ? (size_t)dlen : 0;
     speech_rate = cJSON_IsNumber(rate) && rate->valueint >= 8000 && rate->valueint <= 48000 ? rate->valueint : 16000;
     speech_got = 0, speech_samples = 0, speech_seq = 0;
+    speech_activity_ms = svc_millis();
     /* every byte holds at most two samples */
     speech = speech_bytes > 0 && speech_bytes <= SPEECH_MAX ? heap_caps_malloc(speech_bytes * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM) : NULL;
 }
@@ -439,6 +462,7 @@ static void speech_frame(uint8_t seq, const uint8_t *payload, size_t len)
         }
     }
     speech_got += len;
+    speech_activity_ms = svc_millis();
     if (speech_got < speech_bytes) return;
 
     event_t e = {.kind = EV_SPEECH, .pcm = speech, .samples = speech_samples, .rate = speech_rate};
@@ -525,6 +549,7 @@ bool link_has(int cap)
 bool link_handle(const char *type, cJSON *msg)
 {
     if (strcmp(type, "orbit") == 0) {
+        if (!ev_mux) ev_mux = xSemaphoreCreateMutex();
         if (!events) events = xQueueCreate(12, sizeof(event_t));
         if (!art_jobs) {
             /* Decoding a picture is too much work for Bluetooth's own task. */
@@ -621,8 +646,10 @@ static void answer_tool(const event_t *e)
 bool link_agent_ask(const int16_t *pcm, size_t samples, volatile bool *cancelled)
 {
     if (!can_agent || !app || !events) return false;
+    uint32_t session = link_gen;
     events_flush(); /* nothing stale */
     agent_cancel = false;
+    speech_activity_ms = svc_millis();
     asking = true;
     send_question(pcm, samples);
 
@@ -630,9 +657,10 @@ bool link_agent_ask(const int16_t *pcm, size_t samples, volatile bool *cancelled
     reply[0] = 0;
     bool finished = false;
     uint32_t waited = 0; /* since the phone last said anything */
+    uint32_t last_speech_ms = speech_activity_ms;
     while (!finished) {
         event_t e;
-        if (!app) {
+        if (!app || link_gen != session) {
             agent_publish(AGENT_ERROR, NULL, NULL, "The phone disconnected");
             finished = true;
         } else if (*cancelled || agent_cancel) {
@@ -640,12 +668,21 @@ bool link_agent_ask(const int16_t *pcm, size_t samples, volatile bool *cancelled
             agent_publish(AGENT_IDLE, NULL, NULL, NULL);
             finished = true;
         } else if (xQueueReceive(events, &e, pdMS_TO_TICKS(250)) != pdTRUE) {
-            waited += 250;
+            if (speech_activity_ms != last_speech_ms) {
+                last_speech_ms = speech_activity_ms;
+                waited = 0; /* speech frames are actively streaming over BLE */
+            } else {
+                waited += 250;
+            }
             if (waited >= ANSWER_TIMEOUT_MS) {
                 agent_publish(AGENT_ERROR, NULL, NULL, "The phone did not answer");
                 finished = true;
             }
         } else {
+            if (e.gen != session) {
+                event_free(&e);
+                continue;
+            }
             waited = 0;
             switch (e.kind) {
             case EV_HEARD: agent_publish(AGENT_THINKING, e.text, "", NULL); break;
@@ -657,7 +694,7 @@ bool link_agent_ask(const int16_t *pcm, size_t samples, volatile bool *cancelled
                 if (!e.more) agent_publish(AGENT_SPEAKING, NULL, reply, NULL);
                 break;
             case EV_SPEECH:
-                if (e.pcm && !*cancelled) agent_play(e.pcm, e.samples, e.rate);
+                if (e.pcm && !*cancelled && !agent_cancel) agent_play(e.pcm, e.samples, e.rate);
                 break;
             case EV_DONE:
                 agent_publish(AGENT_IDLE, NULL, NULL, NULL);
@@ -697,7 +734,9 @@ bool link_can_agent(void)
 void link_reset(void)
 {
     bool was = app;
+    link_gen++;
     app = false, can_agent = false; /* also ends a question that is waiting */
+    asking = false;
     hello_due = false;
     phone_caps = 0;
     rx_drop(&art_rx);

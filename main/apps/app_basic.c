@@ -40,14 +40,18 @@ static void torch_blink(lv_timer_t *t)
     else lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
 }
 
+static lv_obj_t *torch_scr;
+
 static void torch_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != torch_scr) return;
+    torch_scr = NULL;
     if (S.display == DISPLAY_ACTIVE) svc_brightness(shell_brightness());
 }
 
 static void torch_create(lv_obj_t *scr)
 {
+    torch_scr = scr;
     torch_color = 0, torch_sos = false;
     torch_paint(scr);
     lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
@@ -221,7 +225,7 @@ static void timer_refresh(lv_timer_t *t)
 
 static void timer_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != t_scr) return;
     t_scr = NULL;
 }
 
@@ -253,11 +257,11 @@ static void clock_screen(lv_obj_t *scr, bool stopwatch)
     timer_paint();
 }
 
-static void timer_create(lv_obj_t *scr)     { clock_screen(scr, false); }
+static void timer_app_create(lv_obj_t *scr) { clock_screen(scr, false); }
 static void stopwatch_create(lv_obj_t *scr) { clock_screen(scr, true); }
 
 const app_t app_timer = {
-    .id = "timer", .name = "Timer", .icon = &ic_hourglass_48, .color = 0xFA6800, .create = timer_create,
+    .id = "timer", .name = "Timer", .icon = &ic_hourglass_48, .color = 0xFA6800, .create = timer_app_create,
 };
 const app_t app_stopwatch = {
     .id = "stopwatch", .name = "Stopwatch", .icon = &ic_timer_48, .color = 0xFA6800, .create = stopwatch_create,

@@ -188,8 +188,8 @@
       <p class="note" style="margin:0 0 14px">Build up to six faces for the <b>Custom</b> slot. Tap the Custom face on the watch to cycle between them.</p>
       <div id="faces"></div>
       <div class="actions">
-        <button class="btn ghost" id="faceAdd" type="button">Add face</button>
-        <button class="btn" id="faceSave" type="button">Save faces</button>
+        <button class="btn ghost" id="faceAdd" type="button" disabled>Add face</button>
+        <button class="btn" id="faceSave" type="button" disabled>Save faces</button>
       </div>
     </div>
   </div>
@@ -220,7 +220,7 @@
         </div>
         <div>
           <label for="aiChat">Chat model</label>
-          <input id="aiChat" placeholder="gpt-6-luna">
+          <input id="aiChat" maxlength="47" placeholder="gpt-6-luna">
         </div>
       </div>
       <button class="btn" id="aiSave" type="button">Save assistant</button>
@@ -232,9 +232,9 @@
       <h3>lumix camera</h3>
       <div id="camState"></div>
       <label for="camSsid">Camera Wi-Fi name</label>
-      <input id="camSsid" placeholder="S5-XXXXXX">
+      <input id="camSsid" maxlength="32" placeholder="S5-XXXXXX">
       <label for="camPass">Camera Wi-Fi password</label>
-      <input id="camPass" type="password" autocomplete="off">
+      <input id="camPass" type="password" maxlength="64" autocomplete="off">
       <button class="btn" id="camSave" type="button">Save camera</button>
       <p class="note">On the LUMIX: Wi-Fi &gt; Wi-Fi Function &gt; New Connection &gt; Remote Shooting &amp; View &gt; Direct.</p>
     </div>
@@ -314,22 +314,57 @@ if (pin) {
   sessionStorage.setItem('orbit_pin', pin);
   if (location.search.includes('pin=')) history.replaceState(null, '', location.pathname);
 }
-function needPin() {
-  const p = prompt('Enter the 6-digit PIN shown on your watch:');
-  if (p) { pin = p.trim(); sessionStorage.setItem('orbit_pin', pin); }
-  return !!pin;
+let pinPrompt = null, authFailed = false, lockedUntil = 0;
+function needPin(msg) {
+  if (!pinPrompt) {
+    pinPrompt = Promise.resolve().then(() => {
+      const p = prompt(msg || 'Enter the 6-digit PIN shown on your watch:');
+      if (p && p.trim()) {
+        pin = p.trim();
+        sessionStorage.setItem('orbit_pin', pin);
+        authFailed = false;
+        return true;
+      }
+      authFailed = true;
+      return false;
+    }).finally(() => { pinPrompt = null; });
+  }
+  return pinPrompt;
 }
-const apiFetch = (path, opt = {}) => {
-  const headers = Object.assign({}, opt.headers || {}, pin ? { 'X-Orbit-Pin': pin } : {});
-  return fetch(path, Object.assign({}, opt, { headers })).then(r => {
-    if (r.status === 401 && needPin()) {
-      const retryHeaders = Object.assign({}, opt.headers || {}, { 'X-Orbit-Pin': pin });
-      return fetch(path, Object.assign({}, opt, { headers: retryHeaders }));
+async function apiFetch(path, opt = {}) {
+  if (Date.now() < lockedUntil) throw new Error('PIN temporarily locked — wait 30s');
+  if (!pin && !(await needPin())) throw new Error('PIN required');
+  const send = () => {
+    const headers = Object.assign({}, opt.headers || {}, pin ? { 'X-Orbit-Pin': pin } : {});
+    return fetch(path, Object.assign({}, opt, { headers }));
+  };
+  let r = await send();
+  if (r.status === 401) {
+    pin = '';
+    sessionStorage.removeItem('orbit_pin');
+    if (await needPin('Incorrect or expired PIN. Enter the 6-digit PIN shown on your watch:')) {
+      r = await send();
+      if (r.status === 401) {
+        pin = '';
+        sessionStorage.removeItem('orbit_pin');
+        authFailed = true;
+      }
     }
-    return r;
-  });
+  }
+  if (r.status === 429) {
+    lockedUntil = Date.now() + 30000;
+    say('Too many wrong PINs — wait 30 seconds');
+  }
+  return r;
+}
+const api = async (path, opt) => {
+  const r = await apiFetch(path, opt);
+  if (!r.ok) {
+    const msg = (await r.text().catch(() => '')).trim();
+    throw new Error(msg || r.statusText);
+  }
+  return r.json();
 };
-const api = (path, opt) => apiFetch(path, opt).then(r => { if (!r.ok) throw new Error(r.statusText); return r.json(); });
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 async function status() {
@@ -390,6 +425,8 @@ async function photos() {
   });
 }
 $('files').onchange = async e => {
+  if (!e.target.files.length) return;
+  let hadErr = false;
   for (const file of e.target.files) {
     try {
       const img = await createImageBitmap(file);
@@ -398,12 +435,15 @@ $('files').onchange = async e => {
       c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 466, 466);
       const blob = await new Promise(done => c.toBlob(done, 'image/jpeg', 0.86));
       const r = await apiFetch('/api/photos', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
-      if (!r.ok) throw new Error(await r.text());
-    } catch (err) { say('Could not add ' + file.name); }
+      if (!r.ok) throw new Error((await r.text().catch(() => '')).trim() || r.statusText);
+    } catch (err) {
+      hadErr = true;
+      say('Could not add ' + file.name + (err && err.message ? ': ' + err.message : ''));
+    }
   }
   e.target.value = '';
-  say('Photos updated');
-  photos(); status();
+  if (!hadErr) say('Photos updated');
+  photos().catch(() => {}); status();
 };
 
 // ---- keys
@@ -466,27 +506,31 @@ $('aiSave').onclick = async () => {
   } catch (e) { say('Could not save assistant'); }
 };
 $('camSave').onclick = async () => {
-  if (!$('camSsid').value) return say('Enter the camera network name');
+  const ssid = $('camSsid').value.trim();
+  if (!ssid) return say('Enter the camera network name');
   try {
-    await post('/api/secrets', { cam_ssid: $('camSsid').value.trim(), cam_pass: $('camPass').value });
+    const body = { cam_ssid: ssid };
+    if ($('camPass').value) body.cam_pass = $('camPass').value;
+    await post('/api/secrets', body);
     $('camPass').value = '';
     say('Camera saved');
     status();
   } catch (e) { say('Could not save camera'); }
 };
 $('tilesBtn').onclick = async () => {
-  const p = $('place').value.split(',').map(Number);
-  if (p.length != 2 || p.some(isNaN)) return say('Enter latitude, longitude');
+  const raw = $('place').value.split(',').map(s => s.trim());
+  const p = raw.map(Number);
+  if (raw.length !== 2 || !raw[0] || !raw[1] || p.some(v => !Number.isFinite(v)) || p[0] < -90 || p[0] > 90 || p[1] < -180 || p[1] > 180) {
+    return say('Enter latitude, longitude');
+  }
   try {
     const r = await post('/api/tiles', { lat: p[0], lon: p[1] });
     say(`Downloading ${r.queued} tiles`);
-  } catch (e) { say('The watch needs Wi-Fi first'); }
+  } catch (e) { say(e && e.message ? e.message : 'Could not download tiles'); }
 };
 
 // ---- firmware update
-$('fwBtn').onclick = () => {
-  const file = $('fw').files[0];
-  if (!file) return say('Choose orbit.bin first');
+function uploadFirmware(file, canRetry) {
   $('fwBtn').disabled = true;
   $('fwProg').classList.add('on');
   $('fwBar').style.width = '0%';
@@ -502,25 +546,43 @@ $('fwBtn').onclick = () => {
       $('fwState').textContent = `Uploading ${pct}%. Keep this page open...`;
     }
   };
-  xhr.onload = () => {
+  xhr.onload = async () => {
     if (xhr.status >= 200 && xhr.status < 300) {
       $('fwBar').style.width = '100%';
       $('fwState').textContent = 'Installed. The watch is restarting.';
+      $('fwBtn').disabled = false;
+    } else if (xhr.status === 401 && canRetry) {
+      pin = '';
+      sessionStorage.removeItem('orbit_pin');
+      if (await needPin('Incorrect or expired PIN. Enter the 6-digit PIN shown on your watch:')) {
+        uploadFirmware(file, false);
+        return;
+      }
+      $('fwState').textContent = 'Not installed: PIN required';
+      $('fwBtn').disabled = false;
     } else {
+      if (xhr.status === 429) lockedUntil = Date.now() + 30000;
       $('fwState').textContent = 'Not installed: ' + (xhr.responseText || xhr.statusText);
+      $('fwBtn').disabled = false;
     }
-    $('fwBtn').disabled = false;
   };
   xhr.onerror = () => {
     $('fwState').textContent = 'Not installed: connection lost';
     $('fwBtn').disabled = false;
   };
   xhr.send(file);
+}
+$('fwBtn').onclick = async () => {
+  const file = $('fw').files[0];
+  if (!file) return say('Choose orbit.bin first');
+  if (Date.now() < lockedUntil) return say('Too many wrong PINs — wait 30 seconds');
+  if (!pin && !(await needPin())) return say('Enter the watch PIN first');
+  uploadFirmware(file, true);
 };
 
 // ---- custom watch faces
 const FSTYLES = ['Digital', 'Compact', 'Analog', 'Minimal'];
-let faceList = [];
+let faceList = [], facesLoaded = false;
 
 function faceRow(f, i) {
   const styles = FSTYLES.map((s, k) => `<option value="${k}" ${f.style == k ? 'selected' : ''}>${s}</option>`).join('');
@@ -545,8 +607,13 @@ function faceRow(f, i) {
 }
 function renderFaces() {
   $('faces').innerHTML = faceList.map(faceRow).join('');
-  $('faces').querySelectorAll('[data-fdel]').forEach(b => b.onclick = () => { faceList.splice(+b.dataset.fdel, 1); renderFaces(); });
-  $('faceAdd').disabled = faceList.length >= 6;
+  $('faces').querySelectorAll('[data-fdel]').forEach(b => b.onclick = () => {
+    faceList = readFaces();
+    faceList.splice(+b.dataset.fdel, 1);
+    renderFaces();
+  });
+  $('faceAdd').disabled = !facesLoaded || faceList.length >= 6;
+  $('faceSave').disabled = !facesLoaded;
 }
 function readFaces() {
   return [...$('faces').querySelectorAll('[data-fi]')].map(r => ({
@@ -561,15 +628,18 @@ function readFaces() {
 }
 async function faces() {
   faceList = await api('/api/faces');
+  facesLoaded = true;
   renderFaces();
 }
 $('faceAdd').onclick = () => {
+  if (!facesLoaded) return;
   faceList = readFaces();
   if (faceList.length >= 6) return;
   faceList.push({ name: 'Face ' + (faceList.length + 1), style: 0, accent: faceList.length % ACCENTS.length, bg: '#000000', photo_idx: 0, show_date: true, show_comps: true });
   renderFaces();
 };
 $('faceSave').onclick = async () => {
+  if (!facesLoaded) return;
   try {
     faceList = readFaces();
     await post('/api/faces', faceList);
@@ -577,9 +647,19 @@ $('faceSave').onclick = async () => {
   } catch (e) { say('Could not save faces'); }
 };
 
-post('/api/time', { epoch: Math.floor(Date.now() / 1000), tz: -new Date().getTimezoneOffset() }).catch(() => {});
-status(); scan(); photos().catch(() => {}); faces().catch(() => {}); macros().catch(() => {});
-setInterval(status, 5000);
+(async () => {
+  if (!pin && !(await needPin())) {
+    $('tConn').textContent = 'PIN required';
+    return;
+  }
+  await status();
+  if (!pin || authFailed) return;
+  post('/api/time', { epoch: Math.floor(Date.now() / 1000), tz: -new Date().getTimezoneOffset() }).catch(() => {});
+  scan(); photos().catch(() => {}); faces().catch(() => {}); macros().catch(() => {});
+})();
+setInterval(() => {
+  if (pin && !authFailed && Date.now() >= lockedUntil) status();
+}, 5000);
 </script>
 </body>
 </html>

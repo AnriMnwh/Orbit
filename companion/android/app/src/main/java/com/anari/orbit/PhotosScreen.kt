@@ -26,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +46,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PhotosTab(watch: WatchState) {
     val context = LocalContext.current
-    val store = remember { PhotoStore.get(context) }
+    val appContext = context.applicationContext
+    val store = remember { PhotoStore.get(appContext) }
     val photos by store.items.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(0) }
     var removing by remember { mutableStateOf<PhotoStore.Item?>(null) }
@@ -57,17 +56,19 @@ fun PhotosTab(watch: WatchState) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { chosen ->
         if (chosen.isEmpty()) return@rememberLauncherForActivityResult
         busy = true
-        scope.launch {
-            failed = withContext(Dispatchers.IO) { chosen.count { !store.add(context, it) } }
-            busy = false
+        Hub.appScope.launch {
+            val bad = chosen.count { !store.add(appContext, it) }
             Hub.service?.photosChanged()
+            withContext(Dispatchers.Main) {
+                failed = bad
+                busy = false
+            }
         }
     }
 
     val waiting = photos.count { it.waiting }
     val onWatch = photos.count { it.sent }
     Heading(
-        "Photos",
         when {
             photos.isEmpty() -> "Put your pictures on the watch face"
             waiting == 0 -> "$onWatch on your watch"

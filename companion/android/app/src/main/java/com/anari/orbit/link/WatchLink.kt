@@ -36,10 +36,17 @@ class WatchLink(
         fun onBulk(frame: ByteArray)
     }
 
-    private sealed interface Op
+    private sealed interface Op {
+        val kind: Int get() = 0
+    }
     private class Subscribe(val characteristic: BluetoothGattCharacteristic) : Op
-    private class Write(val characteristic: BluetoothGattCharacteristic, val data: ByteArray, val wait: Boolean) : Op
-    private class Then(val run: () -> Unit) : Op
+    private class Write(
+        val characteristic: BluetoothGattCharacteristic,
+        val data: ByteArray,
+        val wait: Boolean,
+        override val kind: Int = 0,
+    ) : Op
+    private class Then(override val kind: Int = 0, val run: () -> Unit) : Op
 
     private var address: String? = null
     private var gatt: BluetoothGatt? = null
@@ -56,9 +63,9 @@ class WatchLink(
     /** True between asking for the fast connection rate and asking for the frugal one again. */
     private var fast = false
 
-    var up = false
+    @Volatile var up = false
         private set
-    var mtu = 23
+    @Volatile var mtu = 23
         private set
 
     /** Whether bulk frames can be queued right now. */
@@ -169,16 +176,20 @@ class WatchLink(
      * Queues frames for the bulk channel and runs [done] once the last one has
      * left. Returns false, sending nothing, while the channel is not usable.
      */
-    fun sendBulk(frames: List<ByteArray>, done: () -> Unit = {}): Boolean {
+    fun sendBulk(
+        frames: List<ByteArray>,
+        kind: Int = frames.firstOrNull()?.firstOrNull()?.toInt()?.and(0xFF) ?: 0,
+        done: () -> Unit = {},
+    ): Boolean {
         val bulkIn = bulkIn
         if (bulkIn == null || !canSendBulk) return false
         // A short burst at the fastest connection rate, then back to the frugal one.
-        bulk += Then {
+        bulk += Then(kind) {
             fast = true
             gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
         }
-        for (frame in frames) bulk += Write(bulkIn, frame, wait = false)
-        bulk += Then {
+        for (frame in frames) bulk += Write(bulkIn, frame, wait = false, kind = kind)
+        bulk += Then(kind) {
             relax()
             done()
         }
@@ -192,18 +203,26 @@ class WatchLink(
     }
 
     /**
-     * Forgets bulk frames not yet sent (the assistant was cancelled, say). Their
-     * completion callbacks do not run, but the frugal connection rate is restored.
+     * Forgets bulk frames not yet sent (for [kind], or all kinds if null). Their
+     * completion callbacks do not run, and the frugal connection rate is restored
+     * if no bulk writes remain queued.
      */
-    fun clearBulk() {
-        if (inFlight === bulk) {
-            val current = bulk.first()
-            bulk.clear()
-            bulk += current
+    fun clearBulk(kind: Int? = null) {
+        if (kind == null) {
+            if (inFlight === bulk) {
+                val current = bulk.first()
+                bulk.clear()
+                bulk += current
+            } else {
+                bulk.clear()
+            }
         } else {
-            bulk.clear()
+            val keepFirst = inFlight === bulk && bulk.isNotEmpty()
+            val first = if (keepFirst) bulk.removeFirst() else null
+            bulk.removeAll { it.kind == kind }
+            if (first != null) bulk.addFirst(first)
         }
-        if (fast) bulk += Then { relax() }
+        if (fast && bulk.none { it is Write }) bulk += Then { relax() }
         pump()
     }
 
@@ -266,7 +285,7 @@ class WatchLink(
         override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) {
             if (g !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) mtu = value
-            g.discoverServices()
+            if (!up && rx == null) g.discoverServices()
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {

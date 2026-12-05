@@ -192,6 +192,7 @@ void shell_open(const app_t *app)
 
 static void overlay_close(void)
 {
+    home_close_veils();
     if (overlay) lv_obj_delete_async(overlay);
     overlay = NULL;
 }
@@ -205,6 +206,7 @@ void shell_home(void)
 
 void shell_back(void)
 {
+    if (home_close_veils()) return;
     if (overlay) {
         overlay_close();
         return;
@@ -502,6 +504,16 @@ static void pair_deleted(lv_event_t *e)
     pair_answer(false);
 }
 
+static void pair_waiting_async(void *arg)
+{
+    lv_obj_t *o = arg;
+    if (!o || o != pair_overlay) return;
+    lv_obj_clean(o);
+    lv_obj_t *ld = ui_metro_loader(o);
+    lv_obj_align(ld, LV_ALIGN_CENTER, 0, -34);
+    lv_obj_align(ui_label(o, "pairing...", F36, C_TEXT), LV_ALIGN_CENTER, 0, 10);
+}
+
 static void pair_clicked(lv_event_t *e)
 {
     bool accept = lv_event_get_user_data(e) != NULL;
@@ -510,11 +522,7 @@ static void pair_clicked(lv_event_t *e)
         overlay_close();
         return;
     }
-    lv_obj_t *o = pair_overlay;
-    lv_obj_clean(o);
-    lv_obj_t *ld = ui_metro_loader(o);
-    lv_obj_align(ld, LV_ALIGN_CENTER, 0, -34);
-    lv_obj_align(ui_label(o, "pairing...", F36, C_TEXT), LV_ALIGN_CENTER, 0, 10);
+    lv_async_call(pair_waiting_async, pair_overlay);
 }
 
 void shell_pairing(uint32_t number, bool confirm)
@@ -677,6 +685,13 @@ static void on_event(evt_t e, void *data, void *user)
         }
     } else if (e == EVT_SETTINGS) {
         lock_refresh();
+        if (pager) {
+            lv_obj_t *app_root = lv_obj_get_child(pager, 1);
+            if (app_root) {
+                lv_obj_set_style_bg_color(app_root, C_BG, 0);
+                lv_obj_set_style_text_color(app_root, C_TEXT, 0);
+            }
+        }
         if (S.display == DISPLAY_ACTIVE) {
             svc_brightness(shell_brightness());
             if (quiet()) shell_rest();
@@ -957,6 +972,7 @@ static void build_tiles(int target_col, int target_row)
 
 void shell_rebuild_tiles(void)
 {
+    home_close_veils();
     int col = HOME_FACE_COL, row = HOME_FACE_ROW;
     if (tiles) {
         lv_obj_t *act = lv_tileview_get_tile_active(tiles);

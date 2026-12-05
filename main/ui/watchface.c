@@ -401,12 +401,13 @@ static void analog_draw(lv_event_t *e)
     uintptr_t flags = (uintptr_t)lv_event_get_user_data(e);
     bool ambient = (flags & 1) != 0;
     uint8_t style = (uint8_t)((flags >> 1) & 3);
+    bool dark_bg = (flags & (1u << 4)) != 0;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
 
     lv_color_t acc = ui_accent();
-    lv_color_t fg = wf_fg(ambient);
+    lv_color_t fg = dark_bg && !ambient ? lv_color_white() : wf_fg(ambient);
 
     if (!(flags & DRAW_HANDS)) {
         const lv_draw_buf_t *ticks = (flags & DIAL_CACHED) ? dial_cached(ambient, style, acc) : NULL;
@@ -700,9 +701,11 @@ static void minimal_dial_draw(lv_event_t *e)
     lv_obj_t *obj = lv_event_get_target_obj(e);
     uintptr_t flags = (uintptr_t)lv_event_get_user_data(e);
     bool ambient = (flags & 1) != 0;
+    bool dark_bg = (flags & (1u << 4)) != 0;
     uintptr_t accent = (flags >> 8) & 0xFF;
     lv_color_t acc = accent ? ui_accent_at((int)accent - 1) : ui_accent();
-    lv_color_t fg = wf_fg(ambient), fnt = wf_fnt(ambient);
+    lv_color_t fg = dark_bg && !ambient ? lv_color_white() : wf_fg(ambient);
+    lv_color_t fnt = dark_bg && !ambient ? lv_color_hex(0x666666) : wf_fnt(ambient);
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
@@ -778,6 +781,7 @@ static void build_custom(face_t *f)
     lv_color_t acc = ui_accent_at(cf->accent);
     lv_color_t fg = wf_fg(f->ambient), dim = wf_dim(f->ambient);
 
+    bool custom_dark = false;
     if (!f->ambient) {
         if (cf->photo_idx > 0 && svc_photo_count() > 0) {
             const lv_image_dsc_t *img = svc_photo((cf->photo_idx - 1) % svc_photo_count());
@@ -790,6 +794,7 @@ static void build_custom(face_t *f)
                 lv_obj_set_style_bg_color(veil, lv_color_black(), 0);
                 lv_obj_set_style_bg_opa(veil, LV_OPA_40, 0);
                 fg = lv_color_white(), dim = lv_color_hex(0xD0D0D0);
+                custom_dark = true;
             }
         } else if (cf->bg_hex != 0) {
             lv_obj_t *bg = ui_box(f->root, SCR, SCR);
@@ -799,25 +804,27 @@ static void build_custom(face_t *f)
             lv_obj_set_style_bg_opa(bg, LV_OPA_COVER, 0);
             fg = ui_on_color(bgc);
             dim = lv_color_mix(fg, bgc, 160);
+            custom_dark = (fg.red == 255 && fg.green == 255 && fg.blue == 255);
         }
     }
 
     if (cf->style == CF_STYLE_ANALOG) {
+        uintptr_t flags = (uintptr_t)(f->ambient ? 1 : 0) | (custom_dark ? (1u << 4) : 0u);
         f->analog = ui_box(f->root, SCR, SCR);
         lv_obj_remove_flag(f->analog, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(f->analog, analog_draw, LV_EVENT_DRAW_MAIN, f->ambient ? (void *)1 : NULL);
+        lv_obj_add_event_cb(f->analog, analog_draw, LV_EVENT_DRAW_MAIN, (void *)flags);
         if (cf->show_date) {
             f->date = ui_label(f->root, "", F16, dim);
             lv_obj_align(f->date, LV_ALIGN_CENTER, 0, 108);
         }
     } else if (cf->style == CF_STYLE_MINIMAL) {
-        uintptr_t flags = (uintptr_t)(f->ambient ? 1 : 0) | ((uintptr_t)(cf->accent + 1) << 8);
+        uintptr_t flags = (uintptr_t)(f->ambient ? 1 : 0) | (custom_dark ? (1u << 4) : 0u) | ((uintptr_t)(cf->accent + 1) << 8);
         f->analog = ui_box(f->root, SCR, SCR);
         lv_obj_remove_flag(f->analog, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(f->analog, minimal_dial_draw, LV_EVENT_DRAW_MAIN, (void *)flags);
         if (cf->show_date && !f->ambient) {
             f->date = ui_label(f->root, "", F16, fg);
-            lv_obj_set_style_bg_color(f->date, C_SURF, 0);
+            lv_obj_set_style_bg_color(f->date, custom_dark ? lv_color_hex(0x222222) : C_SURF, 0);
             lv_obj_set_style_bg_opa(f->date, LV_OPA_COVER, 0);
             lv_obj_set_style_pad_hor(f->date, 10, 0);
             lv_obj_set_style_pad_ver(f->date, 4, 0);
@@ -845,8 +852,8 @@ static void build_custom(face_t *f)
         f->minutes = ui_label(f->root, "", &font_num_hero_light, fg);
         lv_obj_align(f->minutes, LV_ALIGN_CENTER, 0, 54);
         if (cf->show_comps && !f->ambient) {
-            comp_build_color(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -138, 124, acc);
-            comp_build_color(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 138, 124, fg);
+            comp_build_color(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -84, 118, acc);
+            comp_build_color(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 84, 118, fg);
         }
     }
 
@@ -878,7 +885,7 @@ void wf_build_opts(face_t *f, lv_obj_t *root, uint8_t face, uint8_t style, bool 
     else build_digital(f);
 
     if (ambient && S.batt.plugged) {
-        f->charge_arc = ui_arc(root, 446, 4, lv_color_hex(0x222222), C_GOOD, 270, 360);
+        f->charge_arc = ui_arc(root, 436, 4, lv_color_hex(0x222222), C_GOOD, 270, 360);
         lv_obj_center(f->charge_arc);
         f->charge_text = ui_label(root, "", F16B, C_GOOD);
         lv_obj_align(f->charge_text, LV_ALIGN_BOTTOM_MID, 0, -24);
@@ -941,7 +948,7 @@ static void on_event(evt_t e, void *data, void *user)
         if (live.analog) {
             lv_area_t hands;
             lv_obj_get_coords(live.analog, &hands);
-            int margin = SCR_C - 192;
+            int margin = SCR_C - 195;
             hands.x1 += margin, hands.y1 += margin, hands.x2 -= margin, hands.y2 -= margin;
             lv_obj_invalidate_area(live.analog, &hands);
         }

@@ -252,10 +252,13 @@ static bool notify(uint16_t handle, const void *data, size_t len)
 
 typedef struct {
     uint16_t handle, len;
+    uint32_t gen;
+    bool need_enc;
     uint8_t *data;
 } tx_item_t;
 
 static QueueHandle_t tx_queue;
+static volatile uint32_t conn_gen;
 
 /* One item is one whole line or one bulk frame, so two tasks sending at once
  * can never interleave. `tail` is the line's closing newline, or 0 for none.
@@ -264,7 +267,13 @@ static void tx_push(uint16_t handle, const void *data, size_t len, char tail, bo
 {
     size_t total = len + (tail ? 1 : 0);
     if (!tx_queue || conn == BLE_HS_CONN_HANDLE_NONE || !len || total > UINT16_MAX) return;
-    tx_item_t item = {.handle = handle, .len = (uint16_t)total, .data = malloc(total)};
+    tx_item_t item = {
+        .handle = handle,
+        .len = (uint16_t)total,
+        .gen = conn_gen,
+        .need_enc = handle != batt_handle,
+        .data = malloc(total),
+    };
     if (!item.data) {
         ESP_LOGW(TAG, "no memory to send %u bytes", (unsigned)total);
         return;
@@ -283,18 +292,23 @@ static void tx_task(void *arg)
     tx_item_t item;
     for (;;) {
         if (xQueueReceive(tx_queue, &item, portMAX_DELAY) != pdTRUE) continue;
+        if (item.gen != conn_gen || conn == BLE_HS_CONN_HANDLE_NONE || (item.need_enc && !encrypted)) {
+            free(item.data);
+            continue;
+        }
         /* A long line goes out as several packets; a bulk frame always fits one. */
         for (size_t off = 0; off < item.len;) {
+            if (item.gen != conn_gen || conn == BLE_HS_CONN_HANDLE_NONE || (item.need_enc && !encrypted)) break;
             size_t n = item.len - off, room = (size_t)ble_payload();
             if (n > room) n = room;
             bool sent = false;
-            for (int tries = 0; tries < 400 && !sent && conn != BLE_HS_CONN_HANDLE_NONE; tries++) {
+            for (int tries = 0; tries < 400 && !sent && conn != BLE_HS_CONN_HANDLE_NONE && item.gen == conn_gen; tries++) {
                 struct os_mbuf *om = ble_hs_mbuf_from_flat(item.data + off, (uint16_t)n);
                 sent = om && ble_gatts_notify_custom(conn, item.handle, om) == 0;
                 if (!sent) vTaskDelay(pdMS_TO_TICKS(8)); /* no buffer free yet: let the radio drain */
             }
             if (!sent) {
-                if (conn != BLE_HS_CONN_HANDLE_NONE) {
+                if (conn != BLE_HS_CONN_HANDLE_NONE && item.gen == conn_gen) {
                     ESP_LOGW(TAG, "radio stayed full: dropped the last %u bytes of a %u byte message", (unsigned)(item.len - off),
                              (unsigned)item.len);
                 }
@@ -627,6 +641,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
             break;
         }
         conn = ev->connect.conn_handle;
+        conn_gen++;
         encrypted = false, gb_seen = false, batt_sub = false, nus_sub = false;
         peer = keys_mode ? PEER_KEYS : PEER_NONE;
         peer_name[0] = 0;
@@ -638,6 +653,7 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         if (ev->disconnect.conn.conn_handle != conn) break; /* not the link we are serving */
         conn = BLE_HS_CONN_HANDLE_NONE;
+        conn_gen++;
         encrypted = false, gb_seen = false, app_mode = false, batt_sub = false, nus_sub = false;
         pair_finished();
         apple_stop();
@@ -667,14 +683,13 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         if (ev->enc_change.conn_handle != conn) break;
         pair_finished();
         if (ev->enc_change.status != 0) {
+            encrypted = false;
             ESP_LOGW(TAG, "pairing or encryption failed: %d", ev->enc_change.status);
             break;
         }
         if (ble_gap_conn_find(conn, &desc) != 0) break;
-        if (!desc.sec_state.authenticated || desc.sec_state.key_size < 16) {
-            /* Keys from before pairing needed the owner's say-so. Ask for a
-             * confirmed pairing: the other side sees its keys are too weak and
-             * pairs again, and REPEAT_PAIRING below replaces the old ones. */
+        if (!desc.sec_state.encrypted || !desc.sec_state.authenticated || desc.sec_state.key_size < 16) {
+            encrypted = false;
             ESP_LOGW(TAG, "peer was paired without confirmation: asking it to pair again");
             ble_gap_security_initiate(conn);
             break;
@@ -790,10 +805,26 @@ void svc_notif_reply(uint32_t id, const char *text)
     gb_send(json);
 }
 
+static struct ble_npl_event persona_ev, forget_ev;
+
+static void switch_persona_ev(struct ble_npl_event *ev)
+{
+    LV_UNUSED(ev);
+    switch_persona();
+}
+
+static void forget_host_ev(struct ble_npl_event *ev)
+{
+    LV_UNUSED(ev);
+    ble_store_clear();
+    if (conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+}
+
 void svc_link_keys_mode(bool on)
 {
     want_keys = on;
-    switch_persona();
+    ble_npl_event_init(&persona_ev, switch_persona_ev, NULL);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &persona_ev);
 }
 
 static void switch_persona(void)
@@ -810,8 +841,8 @@ static void switch_persona(void)
 
 void svc_link_forget(void)
 {
-    ble_store_clear();
-    if (conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    ble_npl_event_init(&forget_ev, forget_host_ev, NULL);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &forget_ev);
 }
 
 void svc_media(media_cmd_t cmd)

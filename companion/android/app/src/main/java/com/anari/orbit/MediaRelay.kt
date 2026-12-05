@@ -86,6 +86,7 @@ class MediaRelay(
     private val publish = Runnable { publishNow() }
     private val artGaveUp = Runnable {
         sendingArt = null
+        artRetried = false
         sendArt()
     }
 
@@ -177,11 +178,11 @@ class MediaRelay(
 
         // Field lengths match what the watch keeps (main/core/orbit.h).
         info = JSONObject().put("t", "musicinfo")
-            .put("artist", Link.clip(artist, 47))
-            .put("album", Link.clip(text(MediaMetadataCompat.METADATA_KEY_ALBUM), 47))
-            .put("track", Link.clip(title, 63))
+            .put("artist", Link.clipUtf8(artist, 47))
+            .put("album", Link.clipUtf8(text(MediaMetadataCompat.METADATA_KEY_ALBUM), 47))
+            .put("track", Link.clipUtf8(title, 63))
             .put("dur", seconds)
-            .put("app", controller?.packageName?.let(::appName) ?: "")
+            .put("app", Link.clipUtf8(controller?.packageName?.let(::appName) ?: "", 19))
             .put("art", "")
         artJpeg = null
         artKey = ""

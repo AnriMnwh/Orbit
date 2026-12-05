@@ -109,7 +109,7 @@ const app_t app_photos = {
 
 #define CAMERA_COLOR 0xFFC53D
 
-static lv_obj_t *c_top, *c_sub, *c_shutter, *c_rec, *c_delay, *c_delay_label, *c_connect, *c_count;
+static lv_obj_t *c_scr, *c_top, *c_sub, *c_shutter, *c_rec, *c_delay, *c_delay_label, *c_connect, *c_count;
 static int c_delay_s;     /* self-timer setting: 0, 2 or 10 seconds */
 static int c_countdown;   /* seconds left before the shot fires */
 static int c_interval_s;  /* time-lapse interval, 0 = off */
@@ -240,12 +240,14 @@ static void camera_event(evt_t e, void *data, void *user)
 
 static void camera_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != c_scr) return;
+    c_scr = NULL;
     svc_camera_link(false);
 }
 
 static void camera_create(lv_obj_t *scr)
 {
+    c_scr = scr;
     lv_color_t c = ui_accent();
     c_countdown = 0;
 
@@ -332,8 +334,8 @@ static void maps_info(void)
     else snprintf(buf, sizeof(buf), "%.1f km/h", (double)S.gps.speed_kmh);
     lv_label_set_text(mp_info, buf);
     lv_color_t acc = ui_accent();
-    lv_obj_set_style_bg_color(mp_follow_btn, acc, 0);
-    lv_obj_set_style_bg_opa(mp_follow_btn, mp_follow ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_color(mp_follow_btn, mp_follow ? acc : lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(mp_follow_btn, mp_follow ? LV_OPA_COVER : 190, 0);
     lv_obj_set_style_border_color(mp_follow_btn, mp_follow ? acc : lv_color_white(), 0);
     ui_icon_set(ui_btn_icon(mp_follow_btn), NULL, mp_follow ? ui_on_accent() : lv_color_white());
 }
@@ -407,6 +409,8 @@ static void maps_drag(lv_event_t *e)
     from_world(cx - v.x, cy - v.y, mp_zoom, &mp_lat, &mp_lon);
     if (mp_lat > 85) mp_lat = 85;
     if (mp_lat < -85) mp_lat = -85;
+    while (mp_lon > 180.0) mp_lon -= 360.0;
+    while (mp_lon < -180.0) mp_lon += 360.0;
     if (mp_follow) {
         mp_follow = false;
         maps_info();
@@ -450,14 +454,18 @@ static void maps_back(lv_event_t *e)
     shell_back();
 }
 
+static lv_obj_t *mp_scr;
+
 static void maps_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != mp_scr) return;
+    mp_scr = NULL;
     svc_gps_want(false);
 }
 
 static void maps_create(lv_obj_t *scr)
 {
+    mp_scr = scr;
     if (S.gps.fix && (mp_follow || !mp_placed)) mp_lat = S.gps.lat, mp_lon = S.gps.lon, mp_placed = true;
 
     mp_view = ui_box(scr, SCR, SCR);

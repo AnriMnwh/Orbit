@@ -207,14 +207,20 @@ private fun WatchFacePreview(
                     if (compLeft != 6) drawRect(accentColor, Offset(cx - w * 0.30f, cy + h * 0.20f), Size(w * 0.24f, 3f))
                     if (compRight != 6) drawRect(Color.White, Offset(cx + w * 0.04f, cy + h * 0.20f), Size(w * 0.24f, 3f))
                 }
-                3 -> { // Photo
+                3 -> { // Photo — Bottom / Top / Compact
                     drawCircle(
                         Brush.verticalGradient(listOf(accentColor.copy(alpha = 0.5f), Color(0xFF141414))),
                         radius = w * 0.46f,
                         center = Offset(cx, cy),
                     )
-                    val ty = if (style == 1) cy - h * 0.24f else cy + h * 0.14f
-                    drawRect(Color.White, Offset(cx - w * 0.24f, ty), Size(w * 0.44f, h * 0.13f))
+                    when (style) {
+                        1 -> drawRect(Color.White, Offset(cx - w * 0.24f, cy - h * 0.24f), Size(w * 0.48f, h * 0.13f))
+                        2 -> {
+                            drawRect(Color.White, Offset(cx - w * 0.16f, cy + h * 0.18f), Size(w * 0.32f, h * 0.09f))
+                            drawRect(accentColor, Offset(cx - w * 0.10f, cy + h * 0.30f), Size(w * 0.20f, 2f))
+                        }
+                        else -> drawRect(Color.White, Offset(cx - w * 0.24f, cy + h * 0.14f), Size(w * 0.48f, h * 0.13f))
+                    }
                 }
                 4 -> { // Minimal — Zune typographic face
                     drawRect(accentColor, Offset(cx - w * 0.12f, cy - h * 0.28f), Size(w * 0.24f, 2.5f))
@@ -240,7 +246,7 @@ private fun WatchFacePreview(
 @Composable
 private fun FaceEditDialog(faceId: Int, config: WatchConfig, accentColor: Color, onDismiss: () -> Unit) {
     val faceName = WatchConfig.FACES.getOrElse(faceId) { "Face" }
-    val styles = WatchConfig.FACE_STYLES.getOrElse(faceId) { listOf("Default") }
+    val styles = WatchConfig.FACE_STYLES.getOrNull(faceId)
     val currentStyle = config.styles.getOrElse(faceId) { 0 }
     val pos = config.faces.indexOf(faceId)
     val canHide = config.faces.size > 1
@@ -263,12 +269,14 @@ private fun FaceEditDialog(faceId: Int, config: WatchConfig, accentColor: Color,
                         compLeft = config.compLeft,
                         compRight = config.compRight,
                         active = config.face == faceId,
-                        modifier = Modifier.size(132.dp),
+                        modifier = Modifier.size(132.dp).clip(CircleShape),
                     )
                 }
-                Picker("Style", styles, currentStyle) { newStyle ->
-                    val next = config.styles.toMutableList().apply { while (size < WatchConfig.FACES.size) add(0); this[faceId] = newStyle }
-                    Hub.service?.configure("styles", next)
+                if (styles != null) {
+                    Picker("Style", styles, currentStyle) { newStyle ->
+                        val next = config.styles.toMutableList().apply { while (size < WatchConfig.FACES.size) add(0); this[faceId] = newStyle }
+                        Hub.service?.configure("styles", next)
+                    }
                 }
                 Accents(config.accent) { Hub.service?.configure("accent", it) }
                 if (hasComps) {
@@ -356,7 +364,7 @@ internal fun Accents(current: Int, choose: (Int) -> Unit) {
                 val chosen = index == current
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .background(swatch, RectangleShape)
                         .then(
                             if (chosen) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, RectangleShape)

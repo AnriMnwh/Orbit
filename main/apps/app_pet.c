@@ -368,7 +368,7 @@ static bool pet_awake_for(const char *what)
 static void modal_close(lv_event_t *e)
 {
     LV_UNUSED(e);
-    if (v_modal) lv_obj_delete(v_modal);
+    if (v_modal) lv_obj_delete_async(v_modal);
     v_modal = NULL;
     v_look_dir = 0;
 }
@@ -588,7 +588,7 @@ static void pet_event(evt_t e, void *data, void *user)
 
 static void pet_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != v_scr) return;
     v_scr = NULL;
     v_modal = NULL;
     v_look_dir = 0;

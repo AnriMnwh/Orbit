@@ -16,14 +16,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun AlertsTab(watch: WatchState, access: Access, settings: Settings) {
     var quiet by remember { mutableStateOf(settings.quietWhileUsingPhone) }
     var blocked by remember { mutableStateOf(settings.blockedApps) }
-    val apps = remember { settings.seenApps().toList().sortedBy { it.second.lowercase() } }
+    val seenVersion by Hub.seenAppsVersion.collectAsStateWithLifecycle()
+    var apps by remember(seenVersion) { mutableStateOf(settings.seenApps().toList().sortedBy { it.second.lowercase() }) }
 
-    Heading("Alerts", "Choose what reaches your wrist")
+    LifecycleResumeEffect(Unit) {
+        apps = settings.seenApps().toList().sortedBy { it.second.lowercase() }
+        onPauseOrDispose { }
+    }
+
+    Heading("Choose what reaches your wrist")
     if (!access.notifications) Note("Notification access is off, so nothing is being sent. Turn it on from the Watch tab.", Modifier.padding(horizontal = 8.dp))
     Spacer(Modifier.height(4.dp))
     Group {

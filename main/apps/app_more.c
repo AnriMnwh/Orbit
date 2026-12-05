@@ -68,7 +68,7 @@ void alarm_set_on(bool on)
 
 static void alarm_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != al_scr) return;
     al_scr = NULL;
 }
 
@@ -137,7 +137,7 @@ static void fitness_paint(void)
 
 static void fitness_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != fit_scr) return;
     fit_scr = NULL;
 }
 
@@ -217,7 +217,7 @@ static void weather_fill(lv_obj_t *parent, bool tile)
 static void weather_event(evt_t e, void *data, void *user)
 {
     LV_UNUSED(data);
-    if (e == EVT_WEATHER) weather_fill(user, false);
+    if (e == EVT_WEATHER || e == EVT_SETTINGS) weather_fill(user, false);
 }
 
 static void weather_create(lv_obj_t *scr)
@@ -339,8 +339,8 @@ static void duties(evt_t e, void *data, void *user)
     struct tm now;
     svc_localtime(&now);
 
-    /* Alarm. */
-    bool due = A.on && now.tm_hour == A.hour && now.tm_min == A.minute;
+    /* Alarm (only once real time has synced). */
+    bool due = svc_time_valid() && A.on && now.tm_hour == A.hour && now.tm_min == A.minute;
     if (due && !A.fired) {
         char buf[16];
         fmt_clock(buf, sizeof(buf), &now, false);
@@ -353,9 +353,15 @@ static void duties(evt_t e, void *data, void *user)
     if (!svc_time_valid()) return;
     if (F.day < 0) F.day = (int16_t)now.tm_yday;
     if (F.day != now.tm_yday) {
-        memmove(&F.steps[0], &F.steps[1], sizeof(uint16_t) * 6);
-        F.steps[5] = (uint16_t)(S.steps > 65535 ? 65535 : S.steps);
-        F.steps[6] = 0;
+        int shift = (now.tm_yday - F.day + 365) % 365;
+        if (shift < 1) shift = 1;
+        F.steps[6] = (uint16_t)(S.steps > 65535 ? 65535 : S.steps);
+        if (shift >= 7) {
+            memset(F.steps, 0, sizeof(F.steps));
+        } else {
+            memmove(&F.steps[0], &F.steps[shift], sizeof(uint16_t) * (size_t)(7 - shift));
+            memset(&F.steps[7 - shift], 0, sizeof(uint16_t) * (size_t)shift);
+        }
         F.day = (int16_t)now.tm_yday;
         S.steps = 0;
     }

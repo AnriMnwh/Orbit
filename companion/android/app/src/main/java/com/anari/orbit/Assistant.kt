@@ -15,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +29,6 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun Assistant(settings: Settings, activity: String) {
-    val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { saved = withContext(Dispatchers.IO) { settings.openAiKey != null } }
     var typed by remember { mutableStateOf("") }
@@ -46,7 +44,7 @@ internal fun Assistant(settings: Settings, activity: String) {
                 Text("Key saved", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                 TextButton(onClick = {
                     saved = false
-                    scope.launch(Dispatchers.IO) { settings.openAiKey = null }
+                    Hub.appScope.launch { settings.openAiKey = null }
                 }) { Text("Remove") }
             }
         } else if (saved == false) {
@@ -68,7 +66,7 @@ internal fun Assistant(settings: Settings, activity: String) {
                     val key = typed.trim()
                     typed = ""
                     saved = true
-                    scope.launch(Dispatchers.IO) { settings.openAiKey = key }
+                    Hub.appScope.launch { settings.openAiKey = key }
                 },
             )
         }
