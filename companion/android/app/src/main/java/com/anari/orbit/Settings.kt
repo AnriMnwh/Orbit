@@ -6,12 +6,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import com.anari.orbit.link.CustomFaceItem
+import com.anari.orbit.link.NoteItem
 import com.anari.orbit.link.WatchConfig
+import com.anari.orbit.link.WebhookItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -54,6 +58,9 @@ data class WatchState(
     /** The watch's reason for not taking more photos just now, or empty. */
     val photoProblem: String = "",
     val ota: OtaReady? = null,
+    val notes: List<NoteItem> = emptyList(),
+    val webhooks: List<WebhookItem> = emptyList(),
+    val customFaces: List<CustomFaceItem> = emptyList(),
 )
 
 /** The one place the app's parts find each other. They all live in one process. */
@@ -155,6 +162,34 @@ class Settings(context: Context) {
     var stepLog: String?
         get() = prefs.getString("step_log", null)
         set(value) = prefs.edit { putString("step_log", value) }
+
+    fun loadNotes(): List<NoteItem> = runCatching {
+        val arr = JSONArray(prefs.getString("notes_json", "[]") ?: "[]")
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val t = o.optString("t").trim()
+            if (t.isEmpty()) null else NoteItem(t, o.optBoolean("d"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveNotes(list: List<NoteItem>) {
+        val arr = JSONArray(list.take(16).map { JSONObject().put("t", it.text).put("d", it.done) })
+        prefs.edit { putString("notes_json", arr.toString()) }
+    }
+
+    fun loadHooks(): List<WebhookItem> = runCatching {
+        val arr = JSONArray(prefs.getString("hooks_json", "[]") ?: "[]")
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val u = o.optString("u").trim()
+            if (u.isEmpty()) null else WebhookItem(o.optString("l", "Action"), u, o.optInt("m", 0))
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveHooks(list: List<WebhookItem>) {
+        val arr = JSONArray(list.take(6).map { JSONObject().put("l", it.label).put("u", it.url).put("m", it.method) })
+        prefs.edit { putString("hooks_json", arr.toString()) }
+    }
 
     companion object {
         private val seenLock = Any()

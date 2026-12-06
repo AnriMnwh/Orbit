@@ -200,6 +200,61 @@ object Messages {
     /** The days of a month that have something on, for the dots in the watch's calendar. */
     fun busy(month: YearMonth, days: List<Int>): JSONObject =
         JSONObject().put("t", "busy").put("month", month.toString()).put("days", JSONArray(days))
+
+    fun notes(items: List<NoteItem>): JSONObject = JSONObject().put("t", "notes").put(
+        "list",
+        JSONArray(
+            items.take(16).map {
+                JSONObject().put("t", Link.clipUtf8(it.text.trim(), 38)).put("d", it.done)
+            },
+        ),
+    )
+
+    fun hooks(items: List<WebhookItem>): JSONObject = JSONObject().put("t", "hooks").put(
+        "list",
+        JSONArray(
+            items.take(6).map {
+                JSONObject()
+                    .put("l", Link.clipUtf8(it.label.trim().ifEmpty { "Action" }, 15))
+                    .put("u", Link.clipUtf8(it.url.trim(), 126))
+                    .put("m", it.method.coerceIn(0, 1))
+            },
+        ),
+    )
+
+    fun customFaces(items: List<CustomFaceItem>): JSONObject = JSONObject().put("t", "cfaces").put(
+        "list",
+        JSONArray(
+            items.take(6).map {
+                JSONObject()
+                    .put("n", Link.clipUtf8(it.name.trim().ifEmpty { "Custom" }, 15))
+                    .put("s", it.style.coerceIn(0, 3))
+                    .put("a", it.accent.coerceIn(0, WatchConfig.ACCENTS.lastIndex))
+                    .put("p", it.photoIdx.coerceIn(0, 60))
+                    .put("d", it.showDate)
+                    .put("c", it.showComps)
+                    .put("b", it.bgHex)
+            },
+        ),
+    )
+}
+
+data class NoteItem(val text: String, val done: Boolean = false)
+
+data class WebhookItem(val label: String, val url: String, val method: Int = 0)
+
+data class CustomFaceItem(
+    val name: String,
+    val style: Int = 0,
+    val accent: Int = 0,
+    val photoIdx: Int = 0,
+    val showDate: Boolean = true,
+    val showComps: Boolean = true,
+    val bgHex: String = "#000000",
+) {
+    companion object {
+        val LAYOUTS = listOf("Digital", "Compact", "Analog", "Minimal")
+    }
 }
 
 /** The watch's own settings, as it reports them. Unknown until the watch sends its first "cfg". */
@@ -223,6 +278,8 @@ data class WatchConfig(
     val styles: List<Int> = listOf(0, 0, 0, 0, 0, 0),
     val gridLauncher: Boolean = false,
     val themeLight: Boolean = false,
+    val wristFlick: Boolean = true,
+    val nightstand: Boolean = true,
 ) {
     /** The watch may send every setting or only the ones that changed. */
     fun merge(json: JSONObject) = copy(
@@ -240,6 +297,8 @@ data class WatchConfig(
         compRight = json.optInt("compR", compRight).coerceIn(0, COMPLICATIONS.lastIndex),
         gridLauncher = json.optBoolean("grid", gridLauncher),
         themeLight = json.optBoolean("light", themeLight),
+        wristFlick = json.optBoolean("flick", wristFlick),
+        nightstand = json.optBoolean("night", nightstand),
         faces = json.optJSONArray("faces")?.let { arr ->
             (0 until arr.length()).map { arr.optInt(it, -1) }.distinct().filter { it in FACES.indices }.ifEmpty { faces }
         } ?: faces,

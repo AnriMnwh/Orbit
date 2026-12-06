@@ -485,7 +485,7 @@ static void send_hello(void)
     snprintf(line, sizeof(line),
              "{\"t\":\"orbit\",\"v\":1,\"fw\":\"Orbit %s\",\"caps\":[\"art\",\"music2\",\"agent\","
              "\"place\",\"agenda\",\"photos\",\"cfg\",\"act\",\"replies\",\"phone\","
-             "\"busy\",\"day\",\"ota\"],"
+             "\"busy\",\"day\",\"ota\",\"notes\",\"hooks\",\"cfaces\"],"
              "\"art\":{\"w\":%d,\"h\":%d,\"max\":%d},\"agenda\":{\"max\":%d,\"days\":%d},\"mtu\":256}",
              ORBIT_VERSION, ART_SIDE, ART_SIDE, ART_MAX, AGENDA_MAX, AGENDA_DAYS);
     gb_send(line);
@@ -590,7 +590,8 @@ bool link_handle(const char *type, cJSON *msg)
     }
     if (strcmp(type, "place") == 0 || strcmp(type, "agenda") == 0 || strcmp(type, "busy") == 0 ||
         strcmp(type, "day") == 0 || strcmp(type, "replies") == 0 || strcmp(type, "phone") == 0 ||
-        strcmp(type, "cfg") == 0 || strcmp(type, "photos") == 0 || strcmp(type, "ota") == 0) {
+        strcmp(type, "cfg") == 0 || strcmp(type, "photos") == 0 || strcmp(type, "ota") == 0 ||
+        strcmp(type, "notes") == 0 || strcmp(type, "hooks") == 0 || strcmp(type, "cfaces") == 0) {
         if (!ble_encrypted() || !app) return true;
     }
     return more_handle(type, msg);

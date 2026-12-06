@@ -164,6 +164,7 @@ const app_t *shell_recent(int n);
 void shell_toast(const char *text);
 void shell_wake(void);
 void shell_raised(void);
+void shell_wrist_flick(void);
 void shell_rest(void);
 int shell_brightness(void);
 void shell_button(int button, int press);

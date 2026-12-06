@@ -34,6 +34,8 @@ internal fun WatchSettings(config: WatchConfig) {
     SwitchLine("Quiet hours", "Notifications arrive silently.", config.doNotDisturb) { Hub.service?.configure("dnd", it) }
     SwitchLine("24-hour clock", "", config.clock24) { Hub.service?.configure("h24", it) }
     SwitchLine("Raise to wake", "The screen lights when you lift your wrist.", config.raiseToWake) { Hub.service?.configure("raise", it) }
+    SwitchLine("Wrist flick", "Flick your wrist to dismiss peeks or skip tracks.", config.wristFlick) { Hub.service?.configure("flick", it) }
+    SwitchLine("Nightstand clock", "Show a dim bedside clock while charging.", config.nightstand) { Hub.service?.configure("night", it) }
     SwitchLine("Sounds", "", config.sound) { Hub.service?.configure("sound", it) }
     SwitchLine("Tile grid launcher", "Show apps in a 3-column Metro tile grid instead of the A–Z list.", config.gridLauncher) {
         Hub.service?.configure("grid", it)

@@ -999,6 +999,8 @@ void watchface_create(lv_obj_t *tile)
 typedef struct {
     face_t face;
     int minutes;
+    bool nightstand;
+    lv_obj_t *ns_time, *ns_date, *ns_batt, *ns_arc;
 } aod_t;
 
 static void aod_freed(lv_event_t *e)
@@ -1014,6 +1016,27 @@ static void aod_shift(aod_t *a)
     lv_obj_set_style_translate_y(a->face.root, dy[a->minutes % 8], 0);
 }
 
+static void nightstand_refresh(aod_t *a)
+{
+    struct tm t;
+    svc_localtime(&t);
+    char buf[32];
+    fmt_clock(buf, sizeof(buf), &t, false);
+    lv_label_set_text(a->ns_time, buf);
+    static const char *const wd[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+    static const char *const mo[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+    snprintf(buf, sizeof(buf), "%s %d %s", wd[t.tm_wday % 7], t.tm_mday, mo[t.tm_mon % 12]);
+    lv_label_set_text(a->ns_date, buf);
+    int pct = S.batt.percent < 0 ? 0 : S.batt.percent;
+    ui_arc_set(a->ns_arc, pct);
+    if (S.batt.percent >= 0) {
+        snprintf(buf, sizeof(buf), "%s  %d%%", S.batt.charging ? "CHARGING" : "CHARGED", S.batt.percent);
+    } else {
+        strlcpy(buf, "NIGHTSTAND", sizeof(buf));
+    }
+    lv_label_set_text(a->ns_batt, buf);
+}
+
 lv_obj_t *aod_create(void)
 {
     lv_obj_t *scr = ui_screen();
@@ -1023,6 +1046,32 @@ lv_obj_t *aod_create(void)
     lv_obj_add_event_cb(scr, aod_freed, LV_EVENT_DELETE, a);
     lv_obj_t *root = ui_box(scr, SCR, SCR);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_CLICKABLE);
+    a->face.root = root;
+
+    if (CFG.nightstand && S.batt.plugged) {
+        a->nightstand = true;
+        lv_color_t glow = lv_color_hex(0x38B848);
+        a->ns_arc = ui_arc(root, 436, 4, lv_color_hex(0x142416), glow, 270, 360);
+        lv_obj_center(a->ns_arc);
+
+        lv_obj_t *kicker = ui_label(root, "NIGHTSTAND", F14, lv_color_hex(0x2D7A38));
+        lv_obj_set_style_text_letter_space(kicker, 3, 0);
+        lv_obj_align(kicker, LV_ALIGN_TOP_MID, 0, 96);
+
+        a->ns_time = ui_label(root, "", &font_num_big, glow);
+        lv_obj_align(a->ns_time, LV_ALIGN_CENTER, 0, -14);
+
+        a->ns_date = ui_label(root, "", F16, lv_color_hex(0x6E9A74));
+        lv_obj_set_style_text_letter_space(a->ns_date, 2, 0);
+        lv_obj_align(a->ns_date, LV_ALIGN_CENTER, 0, 62);
+
+        a->ns_batt = ui_label(root, "", F14, lv_color_hex(0x38B848));
+        lv_obj_set_style_text_letter_space(a->ns_batt, 2, 0);
+        lv_obj_align(a->ns_batt, LV_ALIGN_BOTTOM_MID, 0, -96);
+
+        nightstand_refresh(a);
+        return scr;
+    }
 
     bool photos = CFG.aod_mode == AOD_PHOTOS && svc_photo_count() > 0;
     a->face.photo_index = live.photo_index;
@@ -1035,6 +1084,11 @@ void aod_tick(lv_obj_t *aod)
     aod_t *a = lv_obj_get_user_data(aod);
     if (!a) return;
     a->minutes++;
+    if (a->nightstand) {
+        nightstand_refresh(a);
+        aod_shift(a);
+        return;
+    }
     int every = CFG.photo_minutes ? CFG.photo_minutes : 1;
     if (a->face.face == FACE_PHOTO && a->minutes % every == 0 && svc_photo_count() > 1) {
         a->face.photo_index++;

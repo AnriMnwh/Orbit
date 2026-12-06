@@ -32,12 +32,19 @@ fun WatchTab(watch: WatchState, access: Access, settings: Settings, request: (Ar
         } else {
             Note(if (watch.connected) "The watch's face and colour will appear here. $OLD_SOFTWARE" else "Connect the watch to choose and edit watch faces.")
         }
+        CustomFacesBuilder(watch)
     }
 
     if (config != null) {
         Section("Settings")
         Group { WatchSettings(config) }
     }
+
+    Section("Checklist")
+    Group { ChecklistSection(watch, settings) }
+
+    Section("Smart home")
+    Group { WebhooksSection(watch, settings) }
 
     Section("From your phone")
     var weather by remember { mutableStateOf(settings.weatherOn) }

@@ -94,7 +94,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val settings = Settings(this)
         Hub.state.update {
-            it.copy(address = settings.watchAddress, steps = StepLog(settings.stepLog).recent(LocalDate.now(), 7))
+            it.copy(
+                address = settings.watchAddress,
+                steps = StepLog(settings.stepLog).recent(LocalDate.now(), 7),
+                notes = settings.loadNotes(),
+                webhooks = settings.loadHooks(),
+            )
         }
         LinkService.start(this, quick = true)
         if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) {

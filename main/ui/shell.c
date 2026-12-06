@@ -21,7 +21,7 @@
 extern const app_t app_timer, app_stopwatch, app_music, app_camera;
 
 static lv_obj_t *home_scr, *tiles;
-static uint8_t built_theme, built_accent;
+static uint8_t built_theme, built_accent, built_grid;
 static bool rebuild_pending;
 
 static lv_obj_t *pager;
@@ -673,6 +673,28 @@ static void ota_refresh(void)
 
 /* ---------------------------------------------------------------- buttons */
 
+void shell_wrist_flick(void)
+{
+    if (!CFG.wrist_flick || S.display != DISPLAY_ACTIVE || S.ota.active || S.touch_lock) return;
+    if (S.call.active) {
+        svc_sound(SND_TAP);
+        return;
+    }
+    if (overlay) {
+        overlay_close();
+        svc_sound(SND_TAP);
+        return;
+    }
+    if (S.media.valid && S.media.playing) {
+        svc_media(MEDIA_NEXT);
+        shell_toast("Next track");
+        return;
+    }
+    if (cur_app) {
+        shell_back();
+    }
+}
+
 void shell_button(int button, int press)
 {
     bool was_resting = S.display != DISPLAY_ACTIVE;
@@ -749,7 +771,8 @@ static void on_event(evt_t e, void *data, void *user)
             svc_brightness(shell_brightness());
             if (quiet()) shell_rest();
         }
-        if ((CFG.theme_light != built_theme || CFG.accent != built_accent) && !rebuild_pending) {
+        if ((CFG.theme_light != built_theme || CFG.accent != built_accent || CFG.grid_launcher != built_grid) &&
+            !rebuild_pending) {
             rebuild_pending = true;
             lv_async_call(rebuild_async, NULL);
         }
@@ -989,6 +1012,7 @@ static void build_tiles(int target_col, int target_row)
 {
     built_theme = CFG.theme_light;
     built_accent = CFG.accent;
+    built_grid = CFG.grid_launcher;
     lv_obj_set_style_bg_color(home_scr, C_BG, 0);
     lv_obj_set_style_text_color(home_scr, C_TEXT, 0);
 
@@ -1099,9 +1123,12 @@ void orbit_boot(void)
 {
     S.agenda = lv_malloc_zeroed(sizeof(agenda_item_t) * AGENDA_MAX);
     S.day.items = lv_malloc_zeroed(sizeof(agenda_item_t) * DAY_MAX);
+    S.memo.playing = -1;
     settings_load();
     macros_load();
     custom_faces_load();
+    notes_load();
+    webhooks_load();
     duties_init();
     shell_init();
 }

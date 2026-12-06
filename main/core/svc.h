@@ -22,7 +22,7 @@ void svc_kv_save(const char *key, const void *buf, size_t len);
 /* --- display, sound, power --- */
 void svc_brightness(int percent);      /* 0 turns the panel dark */
 void svc_display_active(bool active);  /* hint for adaptive polling & light sleep */
-enum { SND_TAP, SND_NOTIFY, SND_ALARM, SND_OK, SND_ERROR };
+enum { SND_TAP, SND_NOTIFY, SND_ALARM, SND_OK, SND_ERROR, SND_TICK, SND_TOCK, SND_CHIME };
 void svc_sound(int id);
 void svc_power_off(void);
 void svc_restart(void);
@@ -95,3 +95,14 @@ bool svc_calendar_day(int year, int month, int day); /* that day's entries, into
 /* --- assistant --- */
 void svc_agent_listen(bool on);        /* true: start recording, false: send it */
 void svc_agent_cancel(void);
+
+/* --- IMU tilt, mic analyzer, voice memos, shutter, notes & webhooks --- */
+bool svc_imu_accel(float *ax, float *ay, float *az); /* smoothed g-vector */
+void svc_mic_monitor(bool on);                       /* live dB + pitch stream */
+bool svc_mic_stats(float *db, float *hz, float *level);
+void svc_memo_record(bool on);
+void svc_memo_play(int index); /* -1 stops playback */
+void svc_memo_delete(int index);
+void svc_shutter_snap(void);   /* phone camera shutter over BLE HID / link */
+void svc_notes_sync(void);     /* push checklist toggle state back to phone */
+void svc_webhook_fire(int index);

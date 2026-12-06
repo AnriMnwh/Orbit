@@ -265,7 +265,7 @@ static void phone_message(cJSON *msg)
  * Everything in this block runs on the LVGL thread. */
 
 static bool watching, act_due;
-static char cfg_sent[384]; /* the last settings line the phone was given */
+static char cfg_sent[448]; /* the last settings line the phone was given */
 
 static void cfg_send(void)
 {
@@ -285,13 +285,14 @@ static void cfg_send(void)
     strlcat(faces, "]", sizeof(faces));
     strlcat(styles, "]", sizeof(styles));
 
-    char line[384];
+    char line[448];
     snprintf(line, sizeof(line),
              "{\"t\":\"cfg\",\"brightness\":%d,\"dnd\":%s,\"h24\":%s,\"raise\":%s,\"sound\":%s,\"aod\":%d,\"timeout\":%d,"
-             "\"goal\":%d,\"face\":%d,\"accent\":%d,\"compL\":%d,\"compR\":%d,\"grid\":%s,\"light\":%s,\"faces\":%s,\"styles\":%s}",
+             "\"goal\":%d,\"face\":%d,\"accent\":%d,\"compL\":%d,\"compR\":%d,\"grid\":%s,\"light\":%s,\"flick\":%s,\"night\":%s,\"faces\":%s,\"styles\":%s}",
              CFG.brightness, CFG.dnd ? "true" : "false", CFG.clock_24h ? "true" : "false", CFG.raise_to_wake ? "true" : "false",
              CFG.sound ? "true" : "false", CFG.aod_mode, CFG.timeout_s, CFG.step_goal, CFG.face, CFG.accent, CFG.comp_left,
-             CFG.comp_right, CFG.grid_launcher ? "true" : "false", CFG.theme_light ? "true" : "false", faces, styles);
+             CFG.comp_right, CFG.grid_launcher ? "true" : "false", CFG.theme_light ? "true" : "false",
+             CFG.wrist_flick ? "true" : "false", CFG.nightstand ? "true" : "false", faces, styles);
     if (strcmp(line, cfg_sent) == 0) return; /* some other setting changed */
     strlcpy(cfg_sent, line, sizeof(cfg_sent));
     gb_send(line);
@@ -342,6 +343,9 @@ static void on_event(evt_t e, void *data, void *user)
     }
 }
 
+static void hooks_send(void);
+static void cfaces_send(void);
+
 /* The app has just been answered: tell it where things stand. */
 static void start(void *arg)
 {
@@ -354,6 +358,9 @@ static void start(void *arg)
     cfg_send();
     act_due = true;
     act_send();
+    svc_notes_sync();
+    hooks_send();
+    cfaces_send();
 }
 
 typedef struct {
@@ -388,6 +395,8 @@ static void cfg_apply(void *arg)
     else if (strcmp(k, "compR") == 0) CFG.comp_right = (uint8_t)within(v, 0, COMP_COUNT - 1);
     else if (strcmp(k, "grid") == 0) CFG.grid_launcher = v != 0;
     else if (strcmp(k, "light") == 0) CFG.theme_light = v != 0;
+    else if (strcmp(k, "flick") == 0) CFG.wrist_flick = v != 0;
+    else if (strcmp(k, "night") == 0) CFG.nightstand = v != 0;
     else if (strcmp(k, "faces") == 0) {
         uint8_t seen = 0, packed[FACE_COUNT];
         int count = 0;
@@ -809,6 +818,190 @@ static void ota_message(cJSON *msg)
     }
 }
 
+/* --------------------------------- shutter, notes, webhooks & custom faces */
+
+void svc_shutter_snap(void)
+{
+    if (S.link.keys_mode) {
+        svc_hid_consumer(0x00E9); /* Volume Up triggers Android & iOS camera shutters */
+    }
+    if (link_app() && ble_encrypted()) {
+        gb_send("{\"t\":\"shutter\"}");
+    }
+}
+
+void svc_notes_sync(void)
+{
+    if (!link_app() || !ble_encrypted()) return;
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "t", "notes");
+    cJSON *arr = cJSON_AddArrayToObject(root, "list");
+    for (int i = 0; i < NOTE_COUNT && i < NOTE_MAX; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "t", NOTES[i].text);
+        cJSON_AddBoolToObject(it, "d", NOTES[i].done != 0);
+        cJSON_AddItemToArray(arr, it);
+    }
+    char *line = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (line) {
+        gb_send(line);
+        free(line);
+    }
+}
+
+static void hooks_send(void)
+{
+    if (!link_app() || !ble_encrypted()) return;
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "t", "hooks");
+    cJSON *arr = cJSON_AddArrayToObject(root, "list");
+    for (int i = 0; i < WEBHOOK_COUNT && i < WEBHOOK_MAX; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "l", WEBHOOKS[i].label);
+        cJSON_AddStringToObject(it, "u", WEBHOOKS[i].url);
+        cJSON_AddNumberToObject(it, "m", WEBHOOKS[i].method);
+        cJSON_AddItemToArray(arr, it);
+    }
+    char *line = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (line) {
+        gb_send(line);
+        free(line);
+    }
+}
+
+static void cfaces_send(void)
+{
+    if (!link_app() || !ble_encrypted()) return;
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "t", "cfaces");
+    cJSON *arr = cJSON_AddArrayToObject(root, "list");
+    for (int i = 0; i < CUSTOM_FACE_COUNT && i < CUSTOM_FACE_MAX; i++) {
+        cJSON *it = cJSON_CreateObject();
+        char bg[10];
+        snprintf(bg, sizeof(bg), "#%06X", (unsigned)(CUSTOM_FACES[i].bg_hex & 0xFFFFFFu));
+        cJSON_AddStringToObject(it, "n", CUSTOM_FACES[i].name);
+        cJSON_AddNumberToObject(it, "s", CUSTOM_FACES[i].style);
+        cJSON_AddNumberToObject(it, "a", CUSTOM_FACES[i].accent);
+        cJSON_AddNumberToObject(it, "p", CUSTOM_FACES[i].photo_idx);
+        cJSON_AddBoolToObject(it, "d", CUSTOM_FACES[i].show_date != 0);
+        cJSON_AddBoolToObject(it, "c", CUSTOM_FACES[i].show_comps != 0);
+        cJSON_AddStringToObject(it, "b", bg);
+        cJSON_AddItemToArray(arr, it);
+    }
+    char *line = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (line) {
+        gb_send(line);
+        free(line);
+    }
+}
+
+typedef struct {
+    int count;
+    note_item_t items[NOTE_MAX];
+} notes_msg_t;
+
+static void notes_apply(void *arg)
+{
+    notes_msg_t *m = arg;
+    NOTE_COUNT = m->count;
+    memcpy(NOTES, m->items, sizeof(NOTES));
+    free(m);
+    notes_changed();
+}
+
+static void notes_message(cJSON *msg)
+{
+    cJSON *arr = cJSON_GetObjectItem(msg, "list");
+    if (!cJSON_IsArray(arr)) return;
+    notes_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    cJSON *it;
+    cJSON_ArrayForEach(it, arr) {
+        if (m->count >= NOTE_MAX) break;
+        const char *txt = json_str(it, "t");
+        if (!txt[0]) continue;
+        text_copy(m->items[m->count].text, sizeof(m->items[0].text), txt);
+        m->items[m->count].done = cJSON_IsTrue(cJSON_GetObjectItem(it, "d")) ? 1 : 0;
+        m->count++;
+    }
+    if (!ui_post(notes_apply, m)) free(m);
+}
+
+typedef struct {
+    int count;
+    webhook_t items[WEBHOOK_MAX];
+} hooks_msg_t;
+
+static void hooks_apply(void *arg)
+{
+    hooks_msg_t *m = arg;
+    WEBHOOK_COUNT = m->count;
+    memcpy(WEBHOOKS, m->items, sizeof(WEBHOOKS));
+    free(m);
+    webhooks_changed();
+}
+
+static void hooks_message(cJSON *msg)
+{
+    cJSON *arr = cJSON_GetObjectItem(msg, "list");
+    if (!cJSON_IsArray(arr)) return;
+    hooks_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    cJSON *it;
+    cJSON_ArrayForEach(it, arr) {
+        if (m->count >= WEBHOOK_MAX) break;
+        const char *u = json_str(it, "u");
+        if (strncmp(u, "http://", 7) != 0 && strncmp(u, "https://", 8) != 0) continue;
+        text_copy(m->items[m->count].label, sizeof(m->items[0].label), json_str(it, "l"));
+        strlcpy(m->items[m->count].url, u, sizeof(m->items[0].url));
+        m->items[m->count].method = (uint8_t)(json_num(it, "m", 0) ? 1 : 0);
+        m->count++;
+    }
+    if (!ui_post(hooks_apply, m)) free(m);
+}
+
+typedef struct {
+    int count;
+    custom_face_t items[CUSTOM_FACE_MAX];
+} cfaces_msg_t;
+
+static void cfaces_apply(void *arg)
+{
+    cfaces_msg_t *m = arg;
+    if (m->count > 0) {
+        CUSTOM_FACE_COUNT = m->count;
+        memcpy(CUSTOM_FACES, m->items, sizeof(CUSTOM_FACES));
+        custom_faces_changed();
+    }
+    free(m);
+}
+
+static void cfaces_message(cJSON *msg)
+{
+    cJSON *arr = cJSON_GetObjectItem(msg, "list");
+    if (!cJSON_IsArray(arr)) return;
+    cfaces_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    cJSON *it;
+    cJSON_ArrayForEach(it, arr) {
+        if (m->count >= CUSTOM_FACE_MAX) break;
+        custom_face_t *f = &m->items[m->count++];
+        const char *nm = json_str(it, "n");
+        text_copy(f->name, sizeof(f->name), nm[0] ? nm : "Custom");
+        f->style = (uint8_t)within((int)json_num(it, "s", 0), 0, CF_STYLE_COUNT - 1);
+        f->accent = (uint8_t)within((int)json_num(it, "a", 0), 0, ACCENT_COUNT - 1);
+        f->photo_idx = (uint8_t)within((int)json_num(it, "p", 0), 0, 60);
+        f->show_date = cJSON_IsTrue(cJSON_GetObjectItem(it, "d")) ? 1 : 0;
+        f->show_comps = cJSON_IsTrue(cJSON_GetObjectItem(it, "c")) ? 1 : 0;
+        const char *bg = json_str(it, "b");
+        f->bg_hex = (bg[0] == '#') ? (uint32_t)strtoul(bg + 1, NULL, 16) & 0xFFFFFFu : 0u;
+    }
+    if (!ui_post(cfaces_apply, m)) free(m);
+}
+
 /* --------------------------------------------------------------- dispatch */
 
 bool more_handle(const char *type, cJSON *msg)
@@ -822,6 +1015,9 @@ bool more_handle(const char *type, cJSON *msg)
     else if (strcmp(type, "cfg") == 0) cfg_message(msg);
     else if (strcmp(type, "photos") == 0) photos_message(msg);
     else if (strcmp(type, "ota") == 0) ota_message(msg);
+    else if (strcmp(type, "notes") == 0) notes_message(msg);
+    else if (strcmp(type, "hooks") == 0) hooks_message(msg);
+    else if (strcmp(type, "cfaces") == 0) cfaces_message(msg);
     else return false;
     return true;
 }

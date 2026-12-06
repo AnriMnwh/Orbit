@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Orbit-2.0.0-e6007e" alt="Orbit 2.0.0">
+  <img src="https://img.shields.io/badge/Orbit-2.1.0-e6007e" alt="Orbit 2.1.0">
   <img src="https://img.shields.io/badge/ESP--IDF-5.5+-blue" alt="ESP-IDF 5.5+">
   <img src="https://img.shields.io/badge/LVGL-9.5-brightgreen" alt="LVGL 9.5">
   <img src="https://img.shields.io/badge/Hardware-Waveshare%20AMOLED%201.75C-orange" alt="Waveshare ESP32-S3-Touch-AMOLED-1.75C">
@@ -16,14 +16,15 @@
 
 ---
 
-Orbit 2.0 brings a unified **Zune &times; Windows Phone 8 / Windows 10 Mobile (Metro)** interface across the round 466&times;466 AMOLED **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, embedded web console, and Android companion app — with Selawik typography, pure black & pure white Dark/Light themes, 8 classic Metro accents, sharp 0 px Live Tiles, Action Center, Always-on Display, 6 watch faces (+ custom face builder), 25+ built-in apps, 80% battery health charge limiting, and **Bluetooth + Wi-Fi OTA updates** with automatic rollback.
+Orbit 2.1 brings a unified **Zune &times; Windows Phone 8 / Windows 10 Mobile (Metro)** interface across the round 466&times;466 AMOLED **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, embedded web console, and Android companion app — with Selawik typography, pure black & pure white Dark/Light themes, 8 classic Metro accents, sharp 0 px Live Tiles, Action Center, Always-on Display + Nightstand Bedside Clock, 6 watch faces (+ BLE/Wi-Fi Custom Face Builder), 35 built-in apps (voice memos, chromatic tuner & metronome, dB sound meter, spirit level, box breathing/Pomodoro focus, camera shutter remote, synced checklists, smart-home webhooks, 2048 & Snake), wrist-flick gestures, 80% battery health charge limiting, and **Bluetooth + Wi-Fi OTA updates** with automatic rollback.
 
 ## Highlights
 
 - **Windows Phone Metro navigation**: Swipe down from the Lock Screen / Watch Face for **Action Center** (quick toggles, brightness/volume sliders, and notifications), swipe up for the **Start Screen** (customizable Live Tiles), swipe left from Start for **All Apps** (A–Z jump-grid list or 3-column Metro tile grid), and drag right inside any app to dismiss.
 - **Dark & Light Themes + 8 Metro Accents**: Pure black (`#000000`) and pure white (`#FFFFFF`) themes across watch, web setup page, and companion app, with Magenta, Orange, Cyan, Lime, Cobalt, Crimson, Teal, and Amber accents (Always-on Display stays pure black to protect the OLED).
-- **Always-on Display (AoD)**: Dims whichever watch face you're using (or cycles your photos) with ±10 px minute-by-minute OLED burn-in shifting and a full-bezel charging arc on USB power.
-- **6 Watch Faces + Custom Face Builder**: *Digital* (Lock / Stacked / Pure), *Analog* (Classic / Minimal / Sport), *Modular* (Agenda / Weather / Pet), *Photo* (Bottom / Top / Compact), *Minimal* (Zune typographic dial), and *Custom* (build up to 6 custom faces over Wi-Fi at `http://orbit.local`).
+- **Always-on Display (AoD) & Nightstand Clock**: Dims whichever watch face you're using (or cycles your photos) with ±10 px minute-by-minute OLED burn-in shifting, or automatically switches to a dim green oversized **Nightstand Bedside Clock** with a full-bezel charging arc when plugged into USB power.
+- **6 Watch Faces + Custom Face Builder**: *Digital* (Lock / Stacked / Pure), *Analog* (Classic / Minimal / Sport), *Modular* (Agenda / Weather / Pet), *Photo* (Bottom / Top / Compact), *Minimal* (Zune typographic dial), and *Custom* (build up to 6 custom faces directly from the Android app over BLE or over Wi-Fi at `http://orbit.local`).
+- **Wrist-Flick Gestures**: Flick your wrist while awake to dismiss notification peeks, skip the current playing track, or step back out of an app (toggle in *Settings > Display*).
 - **Battery Health**: Optional **80% Charge Limit** in *Settings > Battery* enforced directly via the AXP2101 PMIC (`CELL_BATT_CHG_EN`, 75% resume hysteresis).
 - **Bluetooth & Wi-Fi OTA with Rollback**: Dual 4 MB OTA slots with a 5-minute physical approval window (*Settings > System > Allow update*), live on-watch progress screen, direct **Bluetooth (BLE)** firmware streaming from the Android app (no Wi-Fi required) or fast **Wi-Fi** upload, and automatic bootloader rollback if a bad build fails to start.
 - **Phone & Computer Connectivity**:
@@ -46,19 +47,20 @@ Orbit 2.0 brings a unified **Zune &times; Windows Phone 8 / Windows 10 Mobile (M
 | Drag right inside an app | Swipe-to-dismiss back to home |
 | Press power button | Back &rarr; home &rarr; rest display (AoD / sleep) |
 | Hold power button | Power menu (Off / Restart) |
+| Flick wrist while awake | Dismiss peek, skip playing track, or step back out of an app |
 | Long-press watch face | Watch face picker & editor |
 
-## Built-in Apps
+## Built-in Apps (35)
 
 | Group | Apps |
 | --- | --- |
 | **Clock** | Alarm, Stopwatch, Timer, World Clock, Calendar |
-| **Health** | Fitness, Workout |
-| **Music** | Music Remote |
-| **Photography** | LUMIX Wi-Fi Camera Remote (with time-lapse), Photos, Sun Times, Exposure, Moon |
-| **Tools** | Calculator, Flashlight (hold for SOS), Find Phone |
-| **Connected** | Voice Assistant, Phone, Agenda, Macro Keys, Presenter, Offline Maps, Weather |
-| **Fun** | Virtual Pet |
+| **Health & Focus** | Fitness, Workout, Focus (4-4-4-4 Box Breathing + 25/5 Pomodoro) |
+| **Audio & Music** | Music Remote, Memos (Voice Recorder), Tuner & Metronome, Sound (dB SPL Meter) |
+| **Photography** | LUMIX Wi-Fi Camera Remote (with time-lapse), Shutter (Phone Camera Remote), Photos, Sun Times, Exposure, Moon |
+| **Tools** | Level (2D Spirit Level), Calculator, Flashlight (hold for SOS), Find Phone |
+| **Connected** | Voice Assistant, Phone, Agenda, Checklist (Synced To-Do), Home (Smart Home Webhooks), Macro Keys, Presenter, Offline Maps, Weather |
+| **Games & Fun** | 2048, Snake, Virtual Pet |
 
 ## Quick Install (Prebuilt Releases)
 
@@ -66,21 +68,21 @@ Download the latest release assets from the [**Releases**](https://github.com/An
 
 1. **First install over USB** (requires [esptool](https://docs.espressif.com/projects/espressif/esptool/)):
    ```bash
-   esptool --chip esp32s3 -p COM5 -b 460800 write_flash 0x0 orbit-v2.0.0-factory.bin
+   esptool --chip esp32s3 -p COM5 -b 460800 write_flash 0x0 orbit-v2.1.0-factory.bin
    ```
    *(Replace `COM5` with your watch's serial port, e.g. `/dev/ttyACM0` on Linux or `/dev/cu.usbmodem*` on macOS. Hold BOOT while plugging in USB if flashing doesn't start automatically.)* The factory image covers the start of flash, so it **erases settings, pairings, and saved networks**; photos are kept.
 
 2. **Updating over Bluetooth or Wi-Fi** (no USB cable needed; keeps everything):
    - On the watch: **Settings > System > Allow update**
-   - **Over Bluetooth (Orbit Android app, v2.0.0+):** Open the **watch** tab &rarr; **Firmware update** &rarr; choose `orbit-v2.0.0-ota.bin` &rarr; tap **Install over Bluetooth** (no Wi-Fi needed).
-   - **Over Wi-Fi (browser or app):** Open `http://orbit.local` (or use **Install over Wi-Fi** in the companion app) &rarr; upload `orbit-v2.0.0-ota.bin`.
+   - **Over Bluetooth (Orbit Android app, v2.0.0+):** Open the **watch** tab &rarr; **Firmware update** &rarr; choose `orbit-v2.1.0-ota.bin` &rarr; tap **Install over Bluetooth** (no Wi-Fi needed).
+   - **Over Wi-Fi (browser or app):** Open `http://orbit.local` (or use **Install over Wi-Fi** in the companion app) &rarr; upload `orbit-v2.1.0-ota.bin`.
    - An OTA update keeps the watch's partition table. Watches first flashed before v1.0.0 keep the original 24 KB settings area until updated once over USB (below).
 
-3. **Updating over USB, keeping your settings**: unzip `orbit-v2.0.0-usb-update.zip` and run the command in its `FLASH.txt`. It writes only the bootloader, partition table, and app, never your settings.
+3. **Updating over USB, keeping your settings**: unzip `orbit-v2.1.0-usb-update.zip` and run the command in its `FLASH.txt`. It writes only the bootloader, partition table, and app, never your settings.
 
 4. **Android companion app** (optional):
-   - Install `orbit-companion-v2.0.0.apk` on Android 13+ (API 33+), grant Bluetooth and notification access, and tap **Pair watch**. Confirm the six-digit number shown on both the phone and the watch.
-   - Upgrades cleanly in place over `v1.0.0` (same release signing key). Coming from `v0.1.0` (debug build): uninstall `v0.1.0` first.
+   - Install `orbit-companion-v2.1.0.apk` on Android 13+ (API 33+), grant Bluetooth and notification access, and tap **Pair watch**. Confirm the six-digit number shown on both the phone and the watch.
+   - Upgrades cleanly in place over `v1.0.0` / `v2.0.0` (same release signing key). Coming from `v0.1.0` (debug build): uninstall `v0.1.0` first.
 
 ## First-Time Setup & Web Setup Page
 

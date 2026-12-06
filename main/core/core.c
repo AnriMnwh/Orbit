@@ -94,12 +94,14 @@ void notif_clear(void)
 
 /* ---------------------------------------------------------------- settings */
 
-#define CFG_VERSION 8
+#define CFG_VERSION 9
 
 /* Settings v5 and v6 stored only the fields up to step_goal (v5 left
- * custom_face as padding); v7 added face_order, face_style, grid_launcher. */
+ * custom_face as padding); v7 added face_order, face_style, grid_launcher;
+ * v8 added theme_light; v9 added wrist_flick, nightstand. */
 #define CFG_OLD_SIZE offsetof(settings_t, face_order)
 #define CFG_V7_SIZE offsetof(settings_t, theme_light)
+#define CFG_V8_SIZE offsetof(settings_t, wrist_flick)
 _Static_assert(CFG_OLD_SIZE == 30, "settings v5/v6 prefix layout changed");
 
 settings_t CFG;
@@ -129,21 +131,21 @@ static void settings_defaults(void)
         .face_style = {0},
         .grid_launcher = 0,
         .theme_light = 0,
+        .wrist_flick = 1,
+        .nightstand = 1,
     };
 }
 
-/* Keeps v5/v6/v7 settings across an OTA upgrade; new fields take their defaults. */
+/* Keeps v5/v6/v7/v8 settings across an OTA upgrade; new fields take their defaults. */
 static bool settings_upgrade(void)
 {
     static const uint8_t old_faces[] = {FACE_DIGITAL, FACE_ANALOG,  FACE_PHOTO,  FACE_DIGITAL,
                                         FACE_DIGITAL, FACE_MODULAR, FACE_MINIMAL, FACE_CUSTOM};
     settings_t old;
-    /* v7 had 43 used bytes + 1 trailing pad byte = 44 bytes (same sizeof as v8). */
-    if (svc_kv_load("cfg", &old, sizeof(old)) && old.version == 7) {
+    if (svc_kv_load("cfg", &old, CFG_V8_SIZE) && (old.version == 8 || old.version == 7)) {
         settings_defaults();
-        memcpy(&CFG, &old, CFG_V7_SIZE);
+        memcpy(&CFG, &old, old.version == 8 ? CFG_V8_SIZE : CFG_V7_SIZE);
         CFG.version = CFG_VERSION;
-        CFG.theme_light = 0;
         return true;
     }
     if (!svc_kv_load("cfg", &old, CFG_OLD_SIZE) || (old.version != 5 && old.version != 6)) return false;
@@ -327,6 +329,73 @@ void custom_faces_changed(void)
     svc_kv_save("cfaces", &b, sizeof(b));
     CUSTOM_FACES_GEN++;
     bus_emit(EVT_SETTINGS, NULL);
+}
+
+/* ----------------------------------------------------- checklists & hooks */
+
+typedef struct {
+    uint8_t count;
+    note_item_t items[NOTE_MAX];
+} notes_blob_t;
+
+note_item_t NOTES[NOTE_MAX];
+int NOTE_COUNT;
+
+void notes_load(void)
+{
+    notes_blob_t b;
+    if (!svc_kv_load("notes", &b, sizeof(b)) || b.count > NOTE_MAX) {
+        NOTE_COUNT = 0;
+        memset(NOTES, 0, sizeof(NOTES));
+        return;
+    }
+    NOTE_COUNT = b.count;
+    memcpy(NOTES, b.items, sizeof(NOTES));
+    for (int i = 0; i < NOTE_COUNT; i++) NOTES[i].text[sizeof(NOTES[i].text) - 1] = 0;
+}
+
+void notes_changed(void)
+{
+    if (NOTE_COUNT < 0) NOTE_COUNT = 0;
+    if (NOTE_COUNT > NOTE_MAX) NOTE_COUNT = NOTE_MAX;
+    notes_blob_t b = {.count = (uint8_t)NOTE_COUNT};
+    memcpy(b.items, NOTES, sizeof(b.items));
+    svc_kv_save("notes", &b, sizeof(b));
+    bus_emit(EVT_NOTES, NULL);
+}
+
+typedef struct {
+    uint8_t count;
+    webhook_t items[WEBHOOK_MAX];
+} webhooks_blob_t;
+
+webhook_t WEBHOOKS[WEBHOOK_MAX];
+int WEBHOOK_COUNT;
+
+void webhooks_load(void)
+{
+    webhooks_blob_t b;
+    if (!svc_kv_load("hooks", &b, sizeof(b)) || b.count > WEBHOOK_MAX) {
+        WEBHOOK_COUNT = 0;
+        memset(WEBHOOKS, 0, sizeof(WEBHOOKS));
+        return;
+    }
+    WEBHOOK_COUNT = b.count;
+    memcpy(WEBHOOKS, b.items, sizeof(WEBHOOKS));
+    for (int i = 0; i < WEBHOOK_COUNT; i++) {
+        WEBHOOKS[i].label[sizeof(WEBHOOKS[i].label) - 1] = 0;
+        WEBHOOKS[i].url[sizeof(WEBHOOKS[i].url) - 1] = 0;
+    }
+}
+
+void webhooks_changed(void)
+{
+    if (WEBHOOK_COUNT < 0) WEBHOOK_COUNT = 0;
+    if (WEBHOOK_COUNT > WEBHOOK_MAX) WEBHOOK_COUNT = WEBHOOK_MAX;
+    webhooks_blob_t b = {.count = (uint8_t)WEBHOOK_COUNT};
+    memcpy(b.items, WEBHOOKS, sizeof(b.items));
+    svc_kv_save("hooks", &b, sizeof(b));
+    bus_emit(EVT_WEBHOOK, NULL);
 }
 
 /* -------------------------------------------------------------- formatting */

@@ -298,7 +298,7 @@ the file name the watch gave it, which the phone uses later to delete it.
 ### Watch settings from the phone (`cfg`)
 
 ```
-watch: {"t":"cfg","brightness":70,"dnd":false,"h24":true,"raise":true,"sound":true,"aod":1,"timeout":12,"goal":8000,"face":0,"accent":0,"compL":0,"compR":1,"grid":false,"light":false,"faces":[0,1,2,3,4,5],"styles":[0,0,0,0,0,0]}
+watch: {"t":"cfg","brightness":70,"dnd":false,"h24":true,"raise":true,"sound":true,"aod":1,"timeout":12,"goal":8000,"face":0,"accent":0,"compL":0,"compR":1,"grid":false,"light":false,"flick":true,"night":true,"faces":[0,1,2,3,4,5],"styles":[0,0,0,0,0,0]}
 phone: GB({"t":"cfg","set":{"brightness":40}})
 ```
 
@@ -310,7 +310,8 @@ photos; `timeout` is seconds; `goal` is steps a day; `face` is 0 Digital,
 1 Analog, 2 Modular, 3 Photo, 4 Minimal, 5 Custom; `compL`/`compR` are 0..6 (Battery, Steps,
 Weather, Day, Pet, Agenda, None); `faces` is the ordered list of visible face
 indices (0..5, unique, as in `face`); `styles` is the 0..2 style per face; `grid` toggles the
-3-column tile app launcher; `light` toggles the Watch Light theme (AoD remains black). Limits:
+3-column tile app launcher; `light` toggles the Watch Light theme (AoD remains black);
+`flick` enables wrist-flick gestures; `night` enables the Nightstand bedside clock when charging. Limits:
 brightness 5 to 100, timeout 5 to 120, goal 1000 to 60000.
 
 ### Step history (`act`)
@@ -378,6 +379,42 @@ watch: {"t":"ota","n":"done","ok":true}     (watch reboots into the new partitio
 - `{"t":"ota","n":"err","why":"allow"|"size"|"begin"|"write"|"verify"|"busy"}`
   reports terminal failures (`allow` means **Allow update** has not been pressed
   on the watch).
+
+### Synced Checklist (`notes`)
+
+```
+both: {"t":"notes","items":[{"text":"Buy milk","done":false},{"text":"Charge watch","done":true}]}
+```
+
+Up to 16 items, each at most 39 characters. Persisted on the watch in `/data/notes.json`.
+Sent after hello and whenever items are edited or toggled on either side.
+
+### Smart Home Webhooks (`hooks`)
+
+```
+both: {"t":"hooks","items":[{"name":"Desk lamp","url":"http://192.168.1.50/api/toggle","method":"POST"}]}
+```
+
+Up to 6 tiles (`name` ≤ 23 chars, `url` ≤ 127 chars, `method` `GET` or `POST`).
+Persisted in `/data/hooks.json` (also editable via `GET`/`POST /api/hooks` on the watch web console).
+
+### Custom Watch Faces over BLE (`cfaces`)
+
+```
+both: {"t":"cfaces","items":[{"name":"Neon","time":1,"date":2,"accent":0,"bg":0,"sec":true,"c":[0,1,2]}]}
+```
+
+Up to 6 custom watch faces (`time` 0..4, `date` 0..3, `accent` 0..7, `bg` 0..2, `sec` bool,
+`c` three slot indices 0..6). Persisted in `/data/faces.json`.
+
+### Camera Shutter (`shutter`)
+
+```
+watch: {"t":"shutter"}
+```
+
+Emitted by the **Shutter** app (alongside a Bluetooth HID Volume Up press when in HID mode)
+so the companion app can trigger the phone's camera shutter key.
 
 ## Later
 

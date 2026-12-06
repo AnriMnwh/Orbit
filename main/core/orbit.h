@@ -13,7 +13,7 @@
 
 #include "lvgl.h"
 
-#define ORBIT_VERSION "2.0.0"
+#define ORBIT_VERSION "2.1.0"
 #define SCR 466 /* round 466 x 466 panel */
 #define SCR_C (SCR / 2)
 #define ACCENT_COUNT 8
@@ -40,6 +40,9 @@ typedef enum {
     EVT_MACROS,
     EVT_AGENDA,   /* the calendar entries from the phone changed */
     EVT_OTA,      /* firmware update progress changed */
+    EVT_NOTES,    /* synced checklist changed */
+    EVT_MEMOS,    /* voice memos state/list changed */
+    EVT_WEBHOOK,  /* smart-home webhook finished */
 } evt_t;
 
 typedef void (*bus_cb_t)(evt_t e, void *data, void *user);
@@ -223,6 +226,21 @@ typedef struct {
         bool ble;
         bool verifying;
     } ota;
+    struct {
+        bool recording;
+        int playing; /* -1 = stopped, else index */
+        uint16_t rec_sec;
+        int count;
+        struct {
+            char name[16];
+            uint16_t seconds;
+        } items[8];
+    } memo;
+    struct {
+        bool busy;
+        bool ok;
+        char msg[44];
+    } webhook;
 } orbit_state_t;
 
 extern orbit_state_t S;
@@ -268,6 +286,8 @@ typedef struct {
     uint8_t face_style[FACE_COUNT]; /* 0..2 style variant per face */
     uint8_t grid_launcher;          /* 0 = alphabetical list, 1 = compact grid */
     uint8_t theme_light;            /* 0 = Dark (AMOLED black), 1 = Light (Metro white) */
+    uint8_t wrist_flick;            /* 1 = flick wrist to dismiss peek / next track */
+    uint8_t nightstand;             /* 1 = bedside clock when resting on USB power */
 } settings_t;
 
 extern settings_t CFG;
@@ -312,6 +332,31 @@ extern int CUSTOM_FACE_COUNT;
 extern uint32_t CUSTOM_FACES_GEN;
 void custom_faces_load(void);
 void custom_faces_changed(void);
+
+/* ----------------------------------------------------- checklists & hooks */
+
+#define NOTE_MAX 16
+typedef struct {
+    char text[40];
+    uint8_t done;
+} note_item_t;
+
+extern note_item_t NOTES[NOTE_MAX];
+extern int NOTE_COUNT;
+void notes_load(void);
+void notes_changed(void);
+
+#define WEBHOOK_MAX 6
+typedef struct {
+    char label[16];
+    char url[128];
+    uint8_t method; /* 0 = POST, 1 = GET */
+} webhook_t;
+
+extern webhook_t WEBHOOKS[WEBHOOK_MAX];
+extern int WEBHOOK_COUNT;
+void webhooks_load(void);
+void webhooks_changed(void);
 
 /* ------------------------------------------------------------------- misc */
 

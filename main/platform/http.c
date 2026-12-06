@@ -7,6 +7,9 @@
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/task.h"
 
 #include "http.h"
 #include "platform.h"
@@ -88,4 +91,91 @@ void http_free(http_reply_t *reply)
 {
     free(reply->data);
     reply->data = NULL, reply->len = 0, reply->cap = 0;
+}
+
+/* ----------------------------------------------------- smart-home webhooks */
+
+typedef struct {
+    char label[16];
+    char url[128];
+    uint8_t method;
+} hook_job_t;
+
+typedef struct {
+    bool busy, ok;
+    char msg[44];
+} hook_ui_t;
+
+static void hook_ui_apply(void *arg)
+{
+    hook_ui_t *u = arg;
+    S.webhook.busy = u->busy;
+    S.webhook.ok = u->ok;
+    strlcpy(S.webhook.msg, u->msg, sizeof(S.webhook.msg));
+    free(u);
+    bus_emit(EVT_WEBHOOK, NULL);
+}
+
+static void hook_publish(bool busy, bool ok, const char *msg)
+{
+    hook_ui_t *u = calloc(1, sizeof(*u));
+    if (!u) return;
+    u->busy = busy, u->ok = ok;
+    strlcpy(u->msg, msg ? msg : "", sizeof(u->msg));
+    if (!ui_post(hook_ui_apply, u)) free(u);
+}
+
+static void hook_task(void *arg)
+{
+    hook_job_t *j = arg;
+    net_acquire(NET_NEED_AGENT);
+    int waited = 0;
+    while (!net_online() && waited < 8000) {
+        vTaskDelay(pdMS_TO_TICKS(200));
+        waited += 200;
+    }
+    char msg[44];
+    bool ok = false;
+    if (!net_online()) {
+        snprintf(msg, sizeof(msg), "No Wi-Fi");
+    } else {
+        http_request_t q = {
+            .url = j->url,
+            .body = j->method == 0 ? "{}" : NULL,
+            .body_len = j->method == 0 ? 2 : 0,
+            .content_type = j->method == 0 ? "application/json" : NULL,
+            .timeout_ms = 6000,
+        };
+        http_reply_t r = {.max = 4096};
+        int code = http_request(&q, &r);
+        http_free(&r);
+        ok = code >= 200 && code < 300;
+        if (ok) snprintf(msg, sizeof(msg), "%s: OK", j->label);
+        else if (code > 0) snprintf(msg, sizeof(msg), "%s: HTTP %d", j->label, code);
+        else snprintf(msg, sizeof(msg), "%s: unreachable", j->label);
+    }
+    net_release(NET_NEED_AGENT);
+    hook_publish(false, ok, msg);
+    free(j);
+    vTaskDelete(NULL);
+}
+
+void svc_webhook_fire(int index)
+{
+    if (index < 0 || index >= WEBHOOK_COUNT || S.webhook.busy) return;
+    const webhook_t *w = &WEBHOOKS[index];
+    if (strncmp(w->url, "http://", 7) != 0 && strncmp(w->url, "https://", 8) != 0) {
+        hook_publish(false, false, "Invalid URL");
+        return;
+    }
+    hook_job_t *j = calloc(1, sizeof(*j));
+    if (!j) return;
+    strlcpy(j->label, w->label[0] ? w->label : "Action", sizeof(j->label));
+    strlcpy(j->url, w->url, sizeof(j->url));
+    j->method = w->method;
+    hook_publish(true, true, "Sending...");
+    if (xTaskCreateWithCaps(hook_task, "webhook", 6144, j, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+        free(j);
+        hook_publish(false, false, "Out of memory");
+    }
 }

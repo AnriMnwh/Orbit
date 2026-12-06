@@ -24,11 +24,14 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import com.anari.orbit.link.CustomFaceItem
 import com.anari.orbit.link.Link
 import com.anari.orbit.link.Messages
+import com.anari.orbit.link.NoteItem
 import com.anari.orbit.link.StepLog
 import com.anari.orbit.link.WatchConfig
 import com.anari.orbit.link.WatchLink
+import com.anari.orbit.link.WebhookItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -187,6 +190,23 @@ class LinkService : Service(), WatchLink.Events {
         handler.post { ota.cancel() }
     }
 
+    fun saveNotes(list: List<NoteItem>) {
+        settings.saveNotes(list)
+        Hub.state.update { it.copy(notes = list) }
+        send(Messages.notes(list))
+    }
+
+    fun saveHooks(list: List<WebhookItem>) {
+        settings.saveHooks(list)
+        Hub.state.update { it.copy(webhooks = list) }
+        send(Messages.hooks(list))
+    }
+
+    fun saveCustomFaces(list: List<CustomFaceItem>) {
+        Hub.state.update { it.copy(customFaces = list) }
+        send(Messages.customFaces(list))
+    }
+
     // ------------------------------------------------------------ link events
 
     override fun onUp() {
@@ -290,6 +310,47 @@ class LinkService : Service(), WatchLink.Events {
             "gps_power" -> locate(json.optBoolean("status"))
             "blob" -> if (json.optString("kind") == "photo") photos.onBlobReply(json) else media.onBlobReply(json)
             "agent" -> agent.onLine(json)
+            "notes" -> {
+                val arr = json.optJSONArray("list")
+                val list = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+                    val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
+                    val t = o.optString("t").trim()
+                    if (t.isEmpty()) null else NoteItem(t, o.optBoolean("d"))
+                }
+                settings.saveNotes(list)
+                Hub.state.update { it.copy(notes = list) }
+            }
+            "hooks" -> {
+                val arr = json.optJSONArray("list")
+                val list = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+                    val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
+                    val u = o.optString("u").trim()
+                    if (u.isEmpty()) null else WebhookItem(o.optString("l", "Action"), u, o.optInt("m", 0))
+                }
+                settings.saveHooks(list)
+                Hub.state.update { it.copy(webhooks = list) }
+            }
+            "cfaces" -> {
+                val arr = json.optJSONArray("list")
+                val list = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+                    val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
+                    CustomFaceItem(
+                        name = o.optString("n", "Custom"),
+                        style = o.optInt("s", 0).coerceIn(0, 3),
+                        accent = o.optInt("a", 0).coerceIn(0, WatchConfig.ACCENTS.lastIndex),
+                        photoIdx = o.optInt("p", 0).coerceIn(0, 60),
+                        showDate = o.optBoolean("d", true),
+                        showComps = o.optBoolean("c", true),
+                        bgHex = o.optString("b", "#000000"),
+                    )
+                }
+                Hub.state.update { it.copy(customFaces = list) }
+            }
+            "shutter" -> {
+                val am = getSystemService(android.media.AudioManager::class.java)
+                am?.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_UP))
+                am?.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_VOLUME_UP))
+            }
         }
     }
 

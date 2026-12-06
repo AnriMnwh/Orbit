@@ -4,10 +4,14 @@
  * same format: 16-bit stereo at the requested rate. Mono audio is doubled on
  * the way out and averaged on the way in.
  */
+#include <dirent.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "bsp/esp-bsp.h"
 #include "esp_codec_dev.h"
@@ -239,6 +243,9 @@ static void sound_task(void *arg)
                                    {1568, 130}, {0, 70}, {1568, 130}, {0, 70}, {1568, 130}};
     static const tone_t good[] = {{1047, 60}, {1568, 100}};
     static const tone_t bad[] = {{392, 90}, {294, 150}};
+    static const tone_t tick[] = {{1650, 14}};
+    static const tone_t tock[] = {{1080, 14}};
+    static const tone_t chime[] = {{528, 110}, {660, 160}};
     for (;;) {
         int id;
         if (xQueueReceive(sounds, &id, portMAX_DELAY) != pdTRUE) continue;
@@ -248,8 +255,345 @@ static void sound_task(void *arg)
         case SND_ALARM: play_tones(alarm, 11); break;
         case SND_OK: play_tones(good, 2); break;
         case SND_ERROR: play_tones(bad, 2); break;
+        case SND_TICK: play_tones(tick, 1); break;
+        case SND_TOCK: play_tones(tock, 1); break;
+        case SND_CHIME: play_tones(chime, 2); break;
         }
     }
+}
+
+/* ------------------------------------------- live mic monitor (dB + pitch) */
+
+static volatile bool mon_want, mon_running;
+static volatile float mon_db = 32.0f, mon_hz = 0.0f, mon_lvl = 0.0f;
+
+static float detect_pitch_hz(const int16_t *x, int n, int rate)
+{
+    /* Normalized autocorrelation over 70..1000 Hz (lags 16..228 at 16 kHz). */
+    int min_lag = rate / 1000;
+    int max_lag = rate / 70;
+    if (max_lag >= n - 64) max_lag = n - 64;
+    if (min_lag < 8 || max_lag <= min_lag) return 0.0f;
+
+    float best_r = 0.0f;
+    int best_lag = 0;
+    float prev_r = 0.0f, next_r = 0.0f;
+    int win = n - max_lag;
+    /* Pre-step by 2 for fast coarse scan, then refine around peak. */
+    for (int lag = min_lag; lag <= max_lag; lag += 2) {
+        float num = 0.0f, d1 = 0.0f, d2 = 0.0f;
+        for (int i = 0; i < win; i += 2) {
+            float a = (float)x[i], b = (float)x[i + lag];
+            num += a * b;
+            d1 += a * a;
+            d2 += b * b;
+        }
+        float den = sqrtf(d1 * d2);
+        float r = den > 1.0f ? num / den : 0.0f;
+        if (r > best_r) best_r = r, best_lag = lag;
+    }
+    if (best_r < 0.52f || best_lag <= min_lag || best_lag >= max_lag) return 0.0f;
+    /* Fine scan ±2 lags at full resolution. */
+    float fine_best = 0.0f;
+    int fine_lag = best_lag;
+    for (int lag = best_lag - 2; lag <= best_lag + 2; lag++) {
+        if (lag < min_lag || lag > max_lag) continue;
+        float num = 0.0f, d1 = 0.0f, d2 = 0.0f;
+        for (int i = 0; i < win; i++) {
+            float a = (float)x[i], b = (float)x[i + lag];
+            num += a * b;
+            d1 += a * a;
+            d2 += b * b;
+        }
+        float den = sqrtf(d1 * d2);
+        float r = den > 1.0f ? num / den : 0.0f;
+        if (r > fine_best) fine_best = r, fine_lag = lag;
+    }
+    if (fine_best < 0.55f) return 0.0f;
+    /* Parabolic interpolation with neighbours for sub-cent accuracy. */
+    for (int d = -1; d <= 1; d += 2) {
+        int lag = fine_lag + d;
+        float num = 0.0f, d1 = 0.0f, d2 = 0.0f;
+        for (int i = 0; i < win; i++) {
+            float a = (float)x[i], b = (float)x[i + lag];
+            num += a * b;
+            d1 += a * a;
+            d2 += b * b;
+        }
+        float den = sqrtf(d1 * d2);
+        float r = den > 1.0f ? num / den : 0.0f;
+        if (d < 0) prev_r = r;
+        else next_r = r;
+    }
+    float denom = 2.0f * (prev_r - 2.0f * fine_best + next_r);
+    float shift = fabsf(denom) > 1e-4f ? (prev_r - next_r) / denom : 0.0f;
+    if (shift < -0.5f || shift > 0.5f) shift = 0.0f;
+    return (float)rate / ((float)fine_lag + shift);
+}
+
+static void mic_mon_task(void *arg)
+{
+    LV_UNUSED(arg);
+    int16_t *mono = heap_caps_malloc(1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (mono && bus_lock && xSemaphoreTake(bus_lock, pdMS_TO_TICKS(1500)) == pdTRUE) {
+        if (bus_open(REC_RATE)) {
+            while (mon_want && !recording) {
+                bool ok = true;
+                for (int b = 0; b < 2; b++) {
+                    if (esp_codec_dev_read(mic, bus_stereo, sizeof(bus_stereo)) != ESP_CODEC_DEV_OK) {
+                        ok = false;
+                        break;
+                    }
+                    for (int i = 0; i < CHUNK; i++) {
+                        mono[b * CHUNK + i] = (int16_t)((bus_stereo[2 * i] + bus_stereo[2 * i + 1]) / 2);
+                    }
+                }
+                if (!ok) break;
+                double sum = 0.0;
+                for (int i = 0; i < 1024; i++) {
+                    double v = (double)mono[i];
+                    sum += v * v;
+                }
+                float rms = (float)sqrt(sum / 1024.0);
+                float db = rms > 1.0f ? (20.0f * log10f(rms / 32768.0f) + 104.0f) : 28.0f;
+                if (db < 28.0f) db = 28.0f;
+                if (db > 115.0f) db = 115.0f;
+                mon_db = mon_db * 0.6f + db * 0.4f;
+                mon_lvl = peak_of(mono, 1024, 4);
+                mon_hz = rms > 180.0f ? detect_pitch_hz(mono, 1024, REC_RATE) : 0.0f;
+            }
+            bus_close();
+        }
+        xSemaphoreGive(bus_lock);
+    }
+    free(mono);
+    mon_running = false;
+    mon_hz = 0.0f;
+    mon_lvl = 0.0f;
+    vTaskDelete(NULL);
+}
+
+void svc_mic_monitor(bool on)
+{
+    mon_want = on;
+    if (!on || mon_running || !mic || !bus_lock) return;
+    mon_running = true;
+    if (xTaskCreateWithCaps(mic_mon_task, "mic-mon", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+        mon_running = false;
+    }
+}
+
+bool svc_mic_stats(float *db, float *hz, float *lvl)
+{
+    if (db) *db = mon_db;
+    if (hz) *hz = mon_hz;
+    if (lvl) *lvl = mon_lvl;
+    return mon_running;
+}
+
+/* ------------------------------------------------------------ voice memos */
+
+#define MEMO_DIR "/data/memos"
+#define MEMO_RATE 8000
+#define MEMO_MAX_SEC 15
+
+static volatile bool memo_rec_flag;
+static volatile int memo_play_idx = -1;
+
+typedef struct {
+    bool recording;
+    int playing;
+    uint16_t rec_sec;
+    int count;
+    struct {
+        char name[16];
+        uint16_t seconds;
+    } items[8];
+} memo_snap_t;
+
+static void memo_apply(void *arg)
+{
+    memo_snap_t *m = arg;
+    S.memo.recording = m->recording;
+    S.memo.playing = m->playing;
+    S.memo.rec_sec = m->rec_sec;
+    S.memo.count = m->count;
+    memcpy(S.memo.items, m->items, sizeof(S.memo.items));
+    free(m);
+    bus_emit(EVT_MEMOS, NULL);
+}
+
+static void memo_scan_publish(uint16_t rec_sec)
+{
+    mkdir(MEMO_DIR, 0755);
+    memo_snap_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    m->recording = memo_rec_flag;
+    m->playing = memo_play_idx;
+    m->rec_sec = rec_sec;
+    DIR *d = opendir(MEMO_DIR);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) && m->count < 8) {
+            if (e->d_name[0] != 'm' || !strstr(e->d_name, ".pcm")) continue;
+            char path[64];
+            snprintf(path, sizeof(path), MEMO_DIR "/%.15s", e->d_name);
+            struct stat st;
+            if (stat(path, &st) != 0 || st.st_size < 1600) continue;
+            strlcpy(m->items[m->count].name, e->d_name, sizeof(m->items[0].name));
+            uint32_t sec = (uint32_t)((st.st_size / 2 + MEMO_RATE / 2) / MEMO_RATE);
+            m->items[m->count].seconds = (uint16_t)(sec ? sec : 1);
+            m->count++;
+        }
+        closedir(d);
+    }
+    /* Sort newest first by filename (mNNNN.pcm). */
+    for (int i = 0; i < m->count; i++) {
+        for (int j = i + 1; j < m->count; j++) {
+            if (strcmp(m->items[j].name, m->items[i].name) > 0) {
+                char tn[16];
+                uint16_t ts = m->items[i].seconds;
+                strlcpy(tn, m->items[i].name, sizeof(tn));
+                strlcpy(m->items[i].name, m->items[j].name, sizeof(m->items[i].name));
+                m->items[i].seconds = m->items[j].seconds;
+                strlcpy(m->items[j].name, tn, sizeof(m->items[j].name));
+                m->items[j].seconds = ts;
+            }
+        }
+    }
+    if (!ui_post(memo_apply, m)) free(m);
+}
+
+static void memo_rec_task(void *arg)
+{
+    LV_UNUSED(arg);
+    mon_want = false;
+    mkdir(MEMO_DIR, 0755);
+    /* Pick next free filename mNNNN.pcm. */
+    int hi = 0;
+    DIR *d = opendir(MEMO_DIR);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            int n = 0;
+            if (sscanf(e->d_name, "m%d.pcm", &n) == 1 && n > hi) hi = n;
+        }
+        closedir(d);
+    }
+    char path[64];
+    snprintf(path, sizeof(path), MEMO_DIR "/m%04d.pcm", hi + 1);
+    FILE *f = fopen(path, "wb");
+    int16_t mono[CHUNK];
+    size_t written = 0;
+    if (f && bus_lock && xSemaphoreTake(bus_lock, pdMS_TO_TICKS(2000)) == pdTRUE) {
+        recording = true;
+        if (bus_open(MEMO_RATE)) {
+            uint16_t last_sec = 0;
+            while (memo_rec_flag && written + CHUNK <= (size_t)MEMO_RATE * MEMO_MAX_SEC) {
+                if (esp_codec_dev_read(mic, bus_stereo, sizeof(bus_stereo)) != ESP_CODEC_DEV_OK) break;
+                for (int i = 0; i < CHUNK; i++) mono[i] = (int16_t)((bus_stereo[2 * i] + bus_stereo[2 * i + 1]) / 2);
+                if (fwrite(mono, sizeof(int16_t), CHUNK, f) != CHUNK) break;
+                written += CHUNK;
+                level = peak_of(mono, CHUNK, 4);
+                uint16_t sec = (uint16_t)(written / MEMO_RATE);
+                if (sec != last_sec) {
+                    last_sec = sec;
+                    memo_scan_publish(sec);
+                }
+            }
+            bus_close();
+        }
+        recording = false;
+        xSemaphoreGive(bus_lock);
+    }
+    if (f) fclose(f);
+    if (written < MEMO_RATE / 2) unlink(path);
+    memo_rec_flag = false;
+    memo_scan_publish(0);
+    vTaskDelete(NULL);
+}
+
+static void memo_play_task(void *arg)
+{
+    char *name = arg;
+    char path[64];
+    snprintf(path, sizeof(path), MEMO_DIR "/%.15s", name);
+    free(name);
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz > 0 && sz <= (long)(MEMO_RATE * MEMO_MAX_SEC * 2)) {
+            int16_t *pcm = heap_caps_malloc((size_t)sz, MALLOC_CAP_SPIRAM);
+            if (pcm) {
+                size_t got = fread(pcm, 1, (size_t)sz, f);
+                audio_play(pcm, got / 2, MEMO_RATE);
+                free(pcm);
+            }
+        }
+        fclose(f);
+    }
+    memo_play_idx = -1;
+    memo_scan_publish(0);
+    vTaskDelete(NULL);
+}
+
+void svc_memo_record(bool on)
+{
+    if (!on) {
+        memo_rec_flag = false;
+        return;
+    }
+    if (memo_rec_flag || recording || !mic || !bus_lock) return;
+    audio_stop();
+    memo_play_idx = -1;
+    memo_rec_flag = true;
+    memo_scan_publish(0);
+    /* Internal RAM stack required because fwrite touches FATFS flash. */
+    if (xTaskCreate(memo_rec_task, "memo-rec", 4096, NULL, 5, NULL) != pdPASS) {
+        memo_rec_flag = false;
+        memo_scan_publish(0);
+    }
+}
+
+void svc_memo_play(int index)
+{
+    audio_stop();
+    if (index < 0 || index >= S.memo.count) {
+        memo_play_idx = -1;
+        memo_scan_publish(0);
+        return;
+    }
+    char *name = strdup(S.memo.items[index].name);
+    if (!name) return;
+    memo_play_idx = index;
+    memo_scan_publish(0);
+    if (xTaskCreate(memo_play_task, "memo-play", 4096, name, 4, NULL) != pdPASS) {
+        free(name);
+        memo_play_idx = -1;
+        memo_scan_publish(0);
+    }
+}
+
+static void memo_del_task(void *arg)
+{
+    char *name = arg;
+    char path[64];
+    snprintf(path, sizeof(path), MEMO_DIR "/%.15s", name);
+    free(name);
+    unlink(path);
+    memo_scan_publish(0);
+    vTaskDelete(NULL);
+}
+
+void svc_memo_delete(int index)
+{
+    if (index < 0 || index >= S.memo.count) return;
+    if (memo_play_idx == index) audio_stop();
+    char *name = strdup(S.memo.items[index].name);
+    if (!name) return;
+    if (xTaskCreate(memo_del_task, "memo-del", 3072, name, 3, NULL) != pdPASS) free(name);
 }
 
 void svc_sound(int id)
@@ -270,4 +614,5 @@ void audio_init(void)
     sounds = xQueueCreate(4, sizeof(int));
     /* Stacks in external RAM: these tasks never touch flash, and internal RAM is scarce. */
     xTaskCreateWithCaps(sound_task, "sound", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM);
+    memo_scan_publish(0);
 }

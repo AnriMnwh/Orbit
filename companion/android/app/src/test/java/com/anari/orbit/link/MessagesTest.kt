@@ -335,4 +335,25 @@ class MessagesTest {
             Agenda.onDate(rows, LocalDate.parse("2026-03-08"), zone).map { it.title },
         )
     }
+
+    @Test
+    fun `v2_1 notes, webhooks, custom faces and config settings encode cleanly`() {
+        val cfg = WatchConfig().merge(JSONObject("""{"flick":false,"night":false,"grid":true}"""))
+        assertFalse(cfg.wristFlick)
+        assertFalse(cfg.nightstand)
+        assertTrue(cfg.gridLauncher)
+
+        val notes = Messages.notes(listOf(NoteItem("Buy milk", false), NoteItem("Charge watch", true)))
+        assertEquals("notes", notes.getString("t"))
+        assertEquals(2, notes.getJSONArray("list").length())
+        assertTrue(notes.getJSONArray("list").getJSONObject(1).getBoolean("d"))
+
+        val hooks = Messages.hooks(listOf(WebhookItem("Lights", "http://192.168.1.10:8123/api/webhook/lights", 0)))
+        assertEquals("hooks", hooks.getString("t"))
+        assertEquals("Lights", hooks.getJSONArray("list").getJSONObject(0).getString("l"))
+
+        val cf = Messages.customFaces(listOf(CustomFaceItem("Zune", style = 3, accent = 2, bgHex = "#000000")))
+        assertEquals("cfaces", cf.getString("t"))
+        assertEquals(3, cf.getJSONArray("list").getJSONObject(0).getInt("s"))
+    }
 }

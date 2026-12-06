@@ -639,6 +639,8 @@ static void display_page(void)
     snprintf(buf, sizeof(buf), "%d s", CFG.timeout_s);
     row(&ic_timer_28, "Screen timeout", buf, true, cycle_timeout, NULL);
     row(&ic_steps_28, "Raise to wake", on_off(CFG.raise_to_wake), CFG.raise_to_wake, st_toggle, &CFG.raise_to_wake);
+    row(&ic_bolt_28, "Wrist flick", on_off(CFG.wrist_flick), CFG.wrist_flick, st_toggle, &CFG.wrist_flick);
+    row(&ic_moon_28, "Nightstand clock", on_off(CFG.nightstand), CFG.nightstand, st_toggle, &CFG.nightstand);
     row(NULL, "Left stat", COMP_NAMES[CFG.comp_left], true, cycle_left, NULL);
     row(NULL, "Right stat", COMP_NAMES[CFG.comp_right], true, cycle_right, NULL);
     row(&ic_grid_28, "Tile grid apps", on_off(CFG.grid_launcher), CFG.grid_launcher, st_toggle, &CFG.grid_launcher);

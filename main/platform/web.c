@@ -672,6 +672,75 @@ static esp_err_t h_faces_set(httpd_req_t *req)
     return send_ok(req);
 }
 
+static esp_err_t h_hooks_get(httpd_req_t *req)
+{
+    if (!check_request(req)) return ESP_OK;
+    webhook_t snap[WEBHOOK_MAX];
+    int n = 0;
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
+    n = WEBHOOK_COUNT > WEBHOOK_MAX ? WEBHOOK_MAX : WEBHOOK_COUNT;
+    if (n > 0) memcpy(snap, WEBHOOKS, sizeof(webhook_t) * (size_t)n);
+    if (data_mux) xSemaphoreGive(data_mux);
+    cJSON *list = cJSON_CreateArray();
+    for (int i = 0; i < n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "label", snap[i].label);
+        cJSON_AddStringToObject(o, "url", snap[i].url);
+        cJSON_AddNumberToObject(o, "method", snap[i].method);
+        cJSON_AddItemToArray(list, o);
+    }
+    return send_json(req, list);
+}
+
+typedef struct {
+    int count;
+    webhook_t items[WEBHOOK_MAX];
+} hooks_web_t;
+
+static void hooks_web_apply(void *arg)
+{
+    hooks_web_t *m = arg;
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
+    WEBHOOK_COUNT = m->count;
+    memcpy(WEBHOOKS, m->items, sizeof(WEBHOOKS));
+    if (data_mux) xSemaphoreGive(data_mux);
+    free(m);
+    webhooks_changed();
+}
+
+static esp_err_t h_hooks_set(httpd_req_t *req)
+{
+    if (!check_request(req)) return ESP_OK;
+    char *body = read_body(req, 3072, NULL);
+    if (!body) return fail(req, "too large");
+    cJSON *arr = cJSON_Parse(body);
+    free(body);
+    if (!cJSON_IsArray(arr)) {
+        cJSON_Delete(arr);
+        return fail(req, "bad json");
+    }
+    hooks_web_t *m = calloc(1, sizeof(*m));
+    if (!m) {
+        cJSON_Delete(arr);
+        return httpd_resp_send_500(req);
+    }
+    cJSON *it;
+    cJSON_ArrayForEach(it, arr) {
+        if (m->count >= WEBHOOK_MAX) break;
+        const char *u = str_of(it, "url");
+        if (!u || (strncmp(u, "http://", 7) != 0 && strncmp(u, "https://", 8) != 0)) continue;
+        const char *l = str_of(it, "label");
+        strlcpy(m->items[m->count].label, l && l[0] ? l : "Action", sizeof(m->items[0].label));
+        strlcpy(m->items[m->count].url, u, sizeof(m->items[0].url));
+        cJSON *meth = cJSON_GetObjectItem(it, "method");
+        m->items[m->count].method = (uint8_t)(cJSON_IsNumber(meth) && meth->valueint ? 1 : 0);
+        m->count++;
+    }
+    cJSON_Delete(arr);
+    if (!ui_post(hooks_web_apply, m)) free(m);
+    return send_ok(req);
+}
+
 /* ---------------------------------------------------------------- secrets */
 
 /* Write-only: values go into flash and are never served back. */
@@ -978,6 +1047,8 @@ void web_enable(bool on)
         {.uri = "/api/macros", .method = HTTP_POST, .handler = h_macro_set},
         {.uri = "/api/faces", .method = HTTP_GET, .handler = h_faces_get},
         {.uri = "/api/faces", .method = HTTP_POST, .handler = h_faces_set},
+        {.uri = "/api/hooks", .method = HTTP_GET, .handler = h_hooks_get},
+        {.uri = "/api/hooks", .method = HTTP_POST, .handler = h_hooks_set},
         {.uri = "/api/secrets", .method = HTTP_POST, .handler = h_secrets},
         {.uri = "/api/tiles", .method = HTTP_POST, .handler = h_tiles},
         {.uri = "/api/update", .method = HTTP_POST, .handler = h_update},

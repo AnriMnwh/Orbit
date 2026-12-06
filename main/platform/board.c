@@ -19,6 +19,7 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_pm.h"
+#include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -384,17 +385,37 @@ static void raise_apply(void *arg)
     shell_raised();
 }
 
+static void flick_apply(void *arg)
+{
+    LV_UNUSED(arg);
+    shell_wrist_flick();
+}
+
 static void steps_apply(void *arg)
 {
     S.steps += (uint32_t)(uintptr_t)arg;
 }
 
-/* Runs at 25 Hz. Units are milli-g. */
+static volatile float imu_ax, imu_ay, imu_az = 1.0f;
+static volatile bool imu_fresh;
+
+bool svc_imu_accel(float *ax, float *ay, float *az)
+{
+    if (!have_imu || !imu_fresh) return false;
+    if (ax) *ax = imu_ax;
+    if (ay) *ay = imu_ay;
+    if (az) *az = imu_az;
+    return true;
+}
+
+static volatile bool display_active = true;
+
+/* Runs at 25 Hz while active (5 Hz while resting). Units are milli-g. */
 static void imu_poll(void)
 {
-    static float base = 1000, up_slow, up_fast;
-    static bool above;
-    static uint32_t last_step_ms, last_raise_ms;
+    static float base = 1000, up_slow, up_fast, prev_x, prev_y;
+    static bool above, have_prev;
+    static uint32_t last_step_ms, last_raise_ms, last_flick_ms;
     static int pending_steps, ticks;
 
     float x, y, z;
@@ -402,6 +423,16 @@ static void imu_poll(void)
     float mag = sqrtf(x * x + y * y + z * z);
     if (mag < 1) return;
     uint32_t now = svc_millis();
+
+    /* Smoothed g-vector for Spirit Level & tilt apps. */
+    if (!imu_fresh) {
+        imu_ax = x / 1000.0f, imu_ay = y / 1000.0f, imu_az = z / 1000.0f;
+        imu_fresh = true;
+    } else {
+        imu_ax += (x / 1000.0f - imu_ax) * 0.25f;
+        imu_ay += (y / 1000.0f - imu_ay) * 0.25f;
+        imu_az += (z / 1000.0f - imu_az) * 0.25f;
+    }
 
     /* Steps: count swings of the total force above its running average. */
     base += (mag - base) * 0.05f;
@@ -418,6 +449,16 @@ static void imu_poll(void)
         pending_steps = 0;
     }
 
+    /* Wrist flick while awake: crisp lateral/twist acceleration snap. */
+    if (have_prev && CFG.wrist_flick && display_active && now - last_flick_ms > 900) {
+        float dx = fabsf(x - prev_x), dy = fabsf(y - prev_y);
+        if ((dx > 1050.0f || dy > 1050.0f) && mag > 1350.0f) {
+            last_flick_ms = now;
+            ui_post(flick_apply, NULL);
+        }
+    }
+    prev_x = x, prev_y = y, have_prev = true;
+
     /* Raise to wake: the face has just turned upwards. `up` is how much of
      * gravity points out of the screen; compare a quick and a slow average. */
     float up = z / mag;
@@ -430,8 +471,6 @@ static void imu_poll(void)
 }
 
 /* ------------------------------------------------------------ input task */
-
-static volatile bool display_active = true;
 
 /* ---- frames start on the panel's scan ----
  * The panel scans its memory top to bottom about 60 times a second and pulses
@@ -486,7 +525,7 @@ static void inputs_task(void *arg)
     for (uint32_t n = 1;; n++) {
         bool want_raise = CFG.raise_to_wake && !CFG.saver && !CFG.bedtime && !S.theatre;
         bool btn_active = held_ms > 0 || since_tap_ms >= 0 || gpio_get_level(SIDE_BUTTON) == 0;
-        int delay_ms = (display_active || btn_active) ? 20 : 100;
+        int delay_ms = (display_active || btn_active) ? 20 : 200;
         vTaskDelay(pdMS_TO_TICKS(delay_ms));
 
         if (gpio_get_level(SIDE_BUTTON) == 0) {
@@ -772,6 +811,8 @@ void app_main(void)
 
     gpio_config_t io = {.pin_bit_mask = 1ULL << SIDE_BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
     gpio_config(&io);
+    gpio_wakeup_enable(SIDE_BUTTON, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
 
     bsp_display_lock(-1);
     orbit_boot();

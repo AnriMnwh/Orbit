@@ -375,6 +375,70 @@ void svc_agent_cancel(void)
     bus_emit(EVT_AGENT, NULL);
 }
 
+/* --- IMU, mic analyzer, voice memos, shutter, notes & webhooks --- */
+
+static bool sim_mon;
+
+bool svc_imu_accel(float *ax, float *ay, float *az)
+{
+    if (ax) *ax = 0.04f;
+    if (ay) *ay = -0.02f;
+    if (az) *az = 0.998f;
+    return true;
+}
+
+void svc_mic_monitor(bool on)
+{
+    sim_mon = on;
+}
+
+bool svc_mic_stats(float *db, float *hz, float *lvl)
+{
+    if (db) *db = 48.0f;
+    if (hz) *hz = 440.6f;
+    if (lvl) *lvl = 0.38f;
+    return sim_mon;
+}
+
+void svc_memo_record(bool on)
+{
+    S.memo.recording = on;
+    S.memo.rec_sec = on ? 4 : 0;
+    bus_emit(EVT_MEMOS, NULL);
+}
+
+void svc_memo_play(int index)
+{
+    S.memo.playing = (index >= 0 && index < S.memo.count) ? index : -1;
+    bus_emit(EVT_MEMOS, NULL);
+}
+
+void svc_memo_delete(int index)
+{
+    if (index < 0 || index >= S.memo.count) return;
+    for (int i = index; i + 1 < S.memo.count; i++) S.memo.items[i] = S.memo.items[i + 1];
+    S.memo.count--;
+    S.memo.playing = -1;
+    bus_emit(EVT_MEMOS, NULL);
+}
+
+void svc_shutter_snap(void)
+{
+    puts("[sim] shutter snap");
+}
+
+void svc_notes_sync(void)
+{
+}
+
+void svc_webhook_fire(int index)
+{
+    if (index < 0 || index >= WEBHOOK_COUNT) return;
+    S.webhook.busy = false, S.webhook.ok = true;
+    snprintf(S.webhook.msg, sizeof(S.webhook.msg), "%s: OK", WEBHOOKS[index].label);
+    bus_emit(EVT_WEBHOOK, NULL);
+}
+
 /* --- sample data --- */
 
 void sim_services_init(void)
@@ -395,4 +459,24 @@ void sim_services_init(void)
     snprintf(S.media.album, sizeof(S.media.album), "Harbour");
 
     S.gps = (gps_t){.fix = true, .lat = -33.8568, .lon = 151.2153, .speed_kmh = 4.2f, .course = 40};
+    S.memo.playing = -1;
+    S.memo.count = 2;
+    snprintf(S.memo.items[0].name, sizeof(S.memo.items[0].name), "m0002.pcm");
+    S.memo.items[0].seconds = 9;
+    snprintf(S.memo.items[1].name, sizeof(S.memo.items[1].name), "m0001.pcm");
+    S.memo.items[1].seconds = 4;
+
+    NOTE_COUNT = 3;
+    snprintf(NOTES[0].text, sizeof(NOTES[0].text), "Coffee beans");
+    NOTES[0].done = 0;
+    snprintf(NOTES[1].text, sizeof(NOTES[1].text), "Charge camera batteries");
+    NOTES[1].done = 1;
+    snprintf(NOTES[2].text, sizeof(NOTES[2].text), "Pick up film rolls");
+    NOTES[2].done = 0;
+
+    WEBHOOK_COUNT = 2;
+    snprintf(WEBHOOKS[0].label, sizeof(WEBHOOKS[0].label), "Desk Lamp");
+    snprintf(WEBHOOKS[0].url, sizeof(WEBHOOKS[0].url), "http://192.168.1.10:8123/api/webhook/desk");
+    snprintf(WEBHOOKS[1].label, sizeof(WEBHOOKS[1].label), "Goodnight");
+    snprintf(WEBHOOKS[1].url, sizeof(WEBHOOKS[1].url), "http://192.168.1.10:8123/api/webhook/night");
 }

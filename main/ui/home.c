@@ -932,6 +932,8 @@ static void jump_open(lv_event_t *e)
     lv_obj_set_style_margin_top(close_b, 12, 0);
 }
 
+static bool launcher_built_grid;
+
 static void launcher_build(void);
 
 static void launcher_rebuild_async(void *arg)
@@ -944,14 +946,14 @@ static void launcher_toggle_view(lv_event_t *e)
 {
     LV_UNUSED(e);
     CFG.grid_launcher = !CFG.grid_launcher;
-    settings_changed();
     shell_toast(CFG.grid_launcher ? "Tile grid" : "App list");
-    lv_async_call(launcher_rebuild_async, NULL);
+    settings_changed();
 }
 
 static void launcher_build(void)
 {
     if (!launch_scr) return;
+    launcher_built_grid = CFG.grid_launcher;
     lv_obj_clean(launch_scr);
     memset(letter_hdr, 0, sizeof(letter_hdr));
     launch_list = NULL;
@@ -1038,9 +1040,18 @@ static void launcher_build(void)
     }
 }
 
+static void launcher_event(evt_t e, void *data, void *user)
+{
+    LV_UNUSED(data);
+    LV_UNUSED(user);
+    if (e == EVT_SETTINGS && launch_scr && launcher_built_grid != CFG.grid_launcher) {
+        lv_async_call(launcher_rebuild_async, NULL);
+    }
+}
+
 static void launcher_closed(lv_event_t *e)
 {
-    LV_UNUSED(e);
+    if (lv_event_get_target_obj(e) != launch_scr) return;
     launch_scr = launch_list = NULL;
     memset(letter_hdr, 0, sizeof(letter_hdr));
 }
@@ -1049,6 +1060,7 @@ void launcher_create(lv_obj_t *tile)
 {
     launch_scr = tile;
     lv_obj_add_event_cb(tile, launcher_closed, LV_EVENT_DELETE, NULL);
+    bus_watch(tile, launcher_event, NULL);
     launcher_build();
 }
 
