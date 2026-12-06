@@ -80,6 +80,7 @@ const char *web_pin_get(void);
 bool web_update_window_open(void);
 void web_update_window_touch(void);
 void web_update_window_clear(void);
+void web_ota_ui(bool active, uint8_t pct, bool ble, bool verifying);
 
 /* --- ble*.c --- */
 void ble_init(void);

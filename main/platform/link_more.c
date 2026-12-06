@@ -597,6 +597,7 @@ static void ota_cleanup_worker(void)
         ota_open = false;
     }
     ota_slot = NULL;
+    web_ota_ui(false, 0, true, false);
 }
 
 static void ota_task(void *arg)
@@ -629,6 +630,7 @@ static void ota_task(void *arg)
             ota_offset = 0;
             ota_running_crc = 0xFFFFFFFFu;
             ota_state = OTA_ST_WAIT_CHUNK;
+            web_ota_ui(true, 0, true, false);
             ota_send("{\"t\":\"ota\",\"n\":\"ready\",\"off\":0,\"chunk\":%u}", (unsigned)ota_chunk_cap);
         } else if (c.cmd == OTA_CMD_WRITE) {
             if (!ota_open || !ota_buf || c.len == 0 || c.len > ota_chunk_cap) {
@@ -651,9 +653,12 @@ static void ota_task(void *arg)
             ota_running_crc = crc32_step(ota_running_crc, ota_buf, c.len);
             ota_offset += c.len;
             web_update_window_touch();
+            uint8_t pct = ota_total ? (uint8_t)((ota_offset * 100u) / ota_total) : 0;
+            web_ota_ui(true, pct, true, false);
             ota_state = OTA_ST_WAIT_CHUNK;
             ota_send("{\"t\":\"ota\",\"n\":\"ack\",\"off\":%u}", (unsigned)ota_offset);
         } else if (c.cmd == OTA_CMD_END) {
+            web_ota_ui(true, 100, true, true);
             bool ok = ota_open && ota_offset == ota_total && (~ota_running_crc) == ota_total_crc;
             if (ok) ok = esp_ota_end(ota_handle) == ESP_OK && esp_ota_set_boot_partition(ota_slot) == ESP_OK;
             else if (ota_open) esp_ota_abort(ota_handle);
@@ -662,6 +667,7 @@ static void ota_task(void *arg)
             ota_slot = NULL;
             ota_state = OTA_ST_IDLE;
             if (!ok) {
+                web_ota_ui(false, 0, true, false);
                 ota_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"verify\"}");
                 continue;
             }

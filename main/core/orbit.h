@@ -39,6 +39,7 @@ typedef enum {
     EVT_DISPLAY,  /* display power state changed */
     EVT_MACROS,
     EVT_AGENDA,   /* the calendar entries from the phone changed */
+    EVT_OTA,      /* firmware update progress changed */
 } evt_t;
 
 typedef void (*bus_cb_t)(evt_t e, void *data, void *user);
@@ -216,6 +217,12 @@ typedef struct {
     } phone; /* the phone's own battery */
     char replies[REPLY_MAX][REPLY_LEN];
     int reply_count; /* 0: offer the built-in replies */
+    struct {
+        bool active;
+        uint8_t pct;
+        bool ble;
+        bool verifying;
+    } ota;
 } orbit_state_t;
 
 extern orbit_state_t S;

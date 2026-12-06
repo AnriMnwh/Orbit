@@ -618,6 +618,59 @@ static void lock_refresh(void)
     }
 }
 
+/* ---- live firmware update overlay ---- */
+
+static lv_obj_t *ota_veil, *ota_kicker, *ota_pct, *ota_bar_fill, *ota_hint;
+
+static void ota_refresh(void)
+{
+    if (!S.ota.active) {
+        if (ota_veil) lv_obj_delete(ota_veil);
+        ota_veil = ota_kicker = ota_pct = ota_bar_fill = ota_hint = NULL;
+        return;
+    }
+    shell_wake();
+    if (!ota_veil) {
+        ota_veil = ui_box(lv_layer_sys(), SCR, SCR);
+        lv_obj_set_style_bg_color(ota_veil, C_BG, 0);
+        lv_obj_set_style_bg_opa(ota_veil, LV_OPA_COVER, 0);
+        lv_obj_add_flag(ota_veil, LV_OBJ_FLAG_CLICKABLE);
+
+        ota_kicker = ui_label(ota_veil, "", F14, ui_accent());
+        lv_obj_set_style_text_letter_space(ota_kicker, 2, 0);
+        lv_obj_align(ota_kicker, LV_ALIGN_TOP_MID, 0, 126);
+
+        ota_pct = ui_label(ota_veil, "0%", F48, C_TEXT);
+        lv_obj_align(ota_pct, LV_ALIGN_CENTER, 0, -14);
+
+        lv_obj_t *track = ui_box(ota_veil, 260, 6);
+        lv_obj_set_style_bg_color(track, C_SURF2, 0);
+        lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
+        lv_obj_align(track, LV_ALIGN_CENTER, 0, 46);
+        ota_bar_fill = ui_box(track, 0, 6);
+        lv_obj_set_style_bg_color(ota_bar_fill, ui_accent(), 0);
+        lv_obj_set_style_bg_opa(ota_bar_fill, LV_OPA_COVER, 0);
+
+        ota_hint = ui_label(ota_veil, "", F16, C_DIM);
+        lv_obj_align(ota_hint, LV_ALIGN_CENTER, 0, 86);
+    }
+    lv_label_set_text(ota_kicker, S.ota.ble ? "BLUETOOTH UPDATE" : "WI-FI UPDATE");
+    if (S.ota.verifying) {
+        lv_label_set_text(ota_pct, "Verifying...");
+        lv_obj_set_style_text_font(ota_pct, F28, 0);
+        lv_obj_set_width(ota_bar_fill, 260);
+        lv_label_set_text(ota_hint, "Restarting shortly");
+    } else {
+        char buf[16];
+        uint8_t p = S.ota.pct > 100 ? 100 : S.ota.pct;
+        snprintf(buf, sizeof(buf), "%u%%", (unsigned)p);
+        lv_label_set_text(ota_pct, buf);
+        lv_obj_set_style_text_font(ota_pct, F48, 0);
+        lv_obj_set_width(ota_bar_fill, (int32_t)(260u * p / 100u));
+        lv_label_set_text(ota_hint, S.ota.ble ? "Keep phone nearby" : "Keep Wi-Fi connected");
+    }
+}
+
 /* ---------------------------------------------------------------- buttons */
 
 void shell_button(int button, int press)
@@ -700,6 +753,8 @@ static void on_event(evt_t e, void *data, void *user)
             rebuild_pending = true;
             lv_async_call(rebuild_async, NULL);
         }
+    } else if (e == EVT_OTA) {
+        ota_refresh();
     }
 }
 
@@ -712,7 +767,7 @@ static void tick(lv_timer_t *t)
 
     if (S.display == DISPLAY_ACTIVE) {
         if (now.tm_sec != last_sec) bus_emit(EVT_SECOND, &now);
-        bool hold = (cur_app && cur_app->keep_awake) || S.call.active;
+        bool hold = (cur_app && cur_app->keep_awake) || S.call.active || S.ota.active;
         if (!hold && lv_display_get_inactive_time(NULL) > (uint32_t)CFG.timeout_s * 1000) shell_rest();
     }
     if (now.tm_min != last_min) {

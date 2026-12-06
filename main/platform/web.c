@@ -769,6 +769,32 @@ void web_update_window_clear(void)
     if (web_mux) xSemaphoreGive(web_mux);
 }
 
+typedef struct {
+    bool active;
+    uint8_t pct;
+    bool ble;
+    bool verifying;
+} ota_ui_t;
+
+static void ota_ui_apply(void *arg)
+{
+    ota_ui_t *u = arg;
+    S.ota.active = u->active;
+    S.ota.pct = u->pct;
+    S.ota.ble = u->ble;
+    S.ota.verifying = u->verifying;
+    free(u);
+    bus_emit(EVT_OTA, NULL);
+}
+
+void web_ota_ui(bool active, uint8_t pct, bool ble, bool verifying)
+{
+    ota_ui_t *u = calloc(1, sizeof(*u));
+    if (!u) return;
+    u->active = active, u->pct = pct, u->ble = ble, u->verifying = verifying;
+    if (!ui_post(ota_ui_apply, u)) free(u);
+}
+
 int svc_update_allow(void)
 {
     web_enable(true);
@@ -801,20 +827,37 @@ static esp_err_t h_update(httpd_req_t *req)
     esp_ota_handle_t ota = 0;
     if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) return httpd_resp_send_500(req);
     char *buf = malloc(4096);
-    size_t left = req->content_len;
+    size_t total = req->content_len, left = total;
     bool ok = buf != NULL;
     int timeouts = 0;
+    uint8_t last_pct = 255;
+    if (ok) {
+        web_ota_ui(true, 0, false, false);
+        last_pct = 0;
+    }
     while (ok && left > 0) {
         int got = httpd_req_recv(req, buf, left < 4096 ? left : 4096);
         if (got == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts <= MAX_RECV_TIMEOUTS) continue;
-        if (got <= 0 || esp_ota_write(ota, buf, (size_t)got) != ESP_OK) ok = false;
-        else left -= (size_t)got, timeouts = 0;
+        if (got <= 0 || esp_ota_write(ota, buf, (size_t)got) != ESP_OK) {
+            ok = false;
+        } else {
+            left -= (size_t)got, timeouts = 0;
+            uint8_t pct = (uint8_t)(((total - left) * 100u) / total);
+            if (pct >= last_pct + 2 || left == 0) {
+                last_pct = pct;
+                web_ota_ui(true, pct, false, false);
+            }
+        }
     }
     free(buf);
     /* esp_ota_end() checks the image is complete and intact before we switch. */
+    if (ok) web_ota_ui(true, 100, false, true);
     if (!ok) esp_ota_abort(ota);
     else ok = esp_ota_end(ota) == ESP_OK && esp_ota_set_boot_partition(slot) == ESP_OK;
-    if (!ok) return fail(req, "the file was not a valid Orbit firmware");
+    if (!ok) {
+        web_ota_ui(false, 0, false, false);
+        return fail(req, "the file was not a valid Orbit firmware");
+    }
 
     if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
     update_until_us = 0;

@@ -298,7 +298,7 @@ the file name the watch gave it, which the phone uses later to delete it.
 ### Watch settings from the phone (`cfg`)
 
 ```
-watch: {"t":"cfg","brightness":70,"dnd":false,"h24":true,"raise":true,"sound":true,"aod":1,"timeout":15,"goal":8000,"face":0,"accent":0,"compL":0,"compR":1,"grid":false,"faces":[0,1,2,3],"styles":[0,0,0,0]}
+watch: {"t":"cfg","brightness":70,"dnd":false,"h24":true,"raise":true,"sound":true,"aod":1,"timeout":12,"goal":8000,"face":0,"accent":0,"compL":0,"compR":1,"grid":false,"light":false,"faces":[0,1,2,3,4,5],"styles":[0,0,0,0,0,0]}
 phone: GB({"t":"cfg","set":{"brightness":40}})
 ```
 
@@ -310,8 +310,8 @@ photos; `timeout` is seconds; `goal` is steps a day; `face` is 0 Digital,
 1 Analog, 2 Modular, 3 Photo, 4 Minimal, 5 Custom; `compL`/`compR` are 0..6 (Battery, Steps,
 Weather, Day, Pet, Agenda, None); `faces` is the ordered list of visible face
 indices (0..5, unique, as in `face`); `styles` is the 0..2 style per face; `grid` toggles the
-3-column icon app launcher. Limits: brightness 5 to 100, timeout 5 to 120,
-goal 1000 to 60000.
+3-column tile app launcher; `light` toggles the Watch Light theme (AoD remains black). Limits:
+brightness 5 to 100, timeout 5 to 120, goal 1000 to 60000.
 
 ### Step history (`act`)
 
@@ -345,6 +345,9 @@ On connecting, then when it moves by five percent or charging starts or stops.
 
 ### Firmware update (`ota`)
 
+Two paths share the same physical **Settings > System > Allow update** 5-minute approval window:
+
+#### 1. Wi-Fi OTA handoff
 ```
 watch: {"t":"ota","ip":"192.168.1.42","pin":"482910","window":300}
 ```
@@ -353,8 +356,31 @@ Sent over the encrypted link when **Allow update** is pressed on the watch (and
 again when Wi-Fi obtains an IP). The phone app uses `ip` and `pin` to stream
 `orbit.bin` directly to `http://<ip>/api/update` with `X-Orbit-Pin`.
 
+#### 2. Direct Bluetooth (BLE) OTA (`"ota"` cap, bulk kind `17`)
+```
+phone: GB({"t":"ota","n":"begin","len":2599344,"crc":"a1b2c3d4","chunk":16384})
+watch: {"t":"ota","n":"ready","off":0,"chunk":16384}
+
+phone: GB({"t":"ota","n":"chunk","off":0,"len":16384,"crc":"11223344"})
+phone: bulk frames, kind 17 (sequence 0..N-1)
+watch: {"t":"ota","n":"ack","off":16384}    (or {"t":"ota","n":"nak","off":0,"why":"lost"|"crc"})
+...
+phone: GB({"t":"ota","n":"end"})
+watch: {"t":"ota","n":"done","ok":true}     (watch reboots into the new partition)
+```
+
+- Every chunk (up to 16 KB) is verified by CRC-32 before being written to the
+  spare OTA flash slot on a dedicated internal-RAM worker task; a `nak` causes
+  the phone to retry only that chunk.
+- `end` verifies the full-image CRC-32 and ESP-IDF image integrity (`esp_ota_end`)
+  before switching boot partitions. `{"t":"ota","n":"abort"}` or disconnect
+  aborts cleanly without touching the running firmware.
+- `{"t":"ota","n":"err","why":"allow"|"size"|"begin"|"write"|"verify"|"busy"}`
+  reports terminal failures (`allow` means **Allow update** has not been pressed
+  on the watch).
+
 ## Later
 
-Map tiles and firmware updates over the bulk channel; GPS, weather and
-find-my-phone for iPhone through an iPhone app that speaks this same protocol
-next to Apple's own services.
+Map tiles over the bulk channel; GPS, weather and find-my-phone for iPhone
+through an iPhone app that speaks this same protocol next to Apple's own
+services.
