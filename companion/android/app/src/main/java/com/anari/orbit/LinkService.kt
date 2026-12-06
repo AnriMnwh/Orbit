@@ -18,6 +18,7 @@ import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
@@ -54,6 +56,7 @@ class LinkService : Service(), WatchLink.Events {
     private lateinit var agent: AgentRelay
     private lateinit var daily: DailyRelay
     private lateinit var photos: PhotoRelay
+    private lateinit var ota: OtaRelay
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ringtone: Ringtone? = null
 
@@ -69,6 +72,7 @@ class LinkService : Service(), WatchLink.Events {
         agent = AgentRelay(settings, scope, handler, link)
         daily = DailyRelay(this, settings, scope, handler, link)
         photos = PhotoRelay(PhotoStore.get(this), handler, link)
+        ota = OtaRelay(handler, link)
 
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW),
@@ -114,6 +118,7 @@ class LinkService : Service(), WatchLink.Events {
             media.stop()
             daily.stop()
             photos.stop()
+            ota.stop()
             link.close()
             thread.quitSafely()
         }
@@ -160,6 +165,28 @@ class LinkService : Service(), WatchLink.Events {
         handler.post { daily.refresh() }
     }
 
+    /** Uploads a firmware `.bin` directly over the encrypted Bluetooth bulk channel. */
+    fun startBleOta(uri: Uri) {
+        val appCtx = applicationContext
+        Hub.otaProgress.value = OtaProgress(progress = 0f, status = "Reading firmware file…", isError = false, viaBle = true)
+        scope.launch {
+            val result = runCatching { OtaUpdater.readFirmware(appCtx, uri) }
+            result.onSuccess { bytes ->
+                handler.post { ota.start(bytes) }
+            }.onFailure { err ->
+                Hub.otaProgress.value = OtaProgress(
+                    progress = null,
+                    status = "Update failed: ${err.message ?: "could not read file"}",
+                    isError = true,
+                )
+            }
+        }
+    }
+
+    fun cancelBleOta() {
+        handler.post { ota.cancel() }
+    }
+
     // ------------------------------------------------------------ link events
 
     override fun onUp() {
@@ -176,6 +203,7 @@ class LinkService : Service(), WatchLink.Events {
         agent.reset()
         daily.stop()
         photos.stop()
+        ota.stop()
         ring(false)
         locate(false)
         Hub.state.update {
@@ -235,13 +263,17 @@ class LinkService : Service(), WatchLink.Events {
                 Hub.state.value.config?.let { if (settings.accent != it.accent) settings.accent = it.accent }
             }
             "ota" -> {
-                val windowMs = json.optInt("window", 300).coerceIn(30, 1800) * 1000L
-                val ready = OtaReady(
-                    ip = json.optString("ip"),
-                    pin = json.optString("pin"),
-                    expiresAtMs = SystemClock.elapsedRealtime() + windowMs,
-                )
-                Hub.state.update { it.copy(ota = ready) }
+                if (json.has("n")) {
+                    ota.onLine(json)
+                } else {
+                    val windowMs = json.optInt("window", 300).coerceIn(30, 1800) * 1000L
+                    val ready = OtaReady(
+                        ip = json.optString("ip"),
+                        pin = json.optString("pin"),
+                        expiresAtMs = SystemClock.elapsedRealtime() + windowMs,
+                    )
+                    Hub.state.update { it.copy(ota = ready) }
+                }
             }
             // The watch's calendar was paged to a month it holds no dots for.
             "busy" -> runCatching { YearMonth.parse(json.optString("month")) }.getOrNull()?.let(daily::sendBusy)

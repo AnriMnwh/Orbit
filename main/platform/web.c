@@ -118,6 +118,29 @@ static const char *str_of(cJSON *obj, const char *key)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
+static bool is_private_ipv4(const char *s)
+{
+    int o[4] = {0};
+    const char *p = s;
+    for (int i = 0; i < 4; i++) {
+        if (!isdigit((unsigned char)*p)) return false;
+        int val = 0, digits = 0;
+        if (*p == '0' && isdigit((unsigned char)p[1])) return false;
+        while (isdigit((unsigned char)*p)) {
+            if (++digits > 3) return false;
+            val = val * 10 + (*p++ - '0');
+        }
+        if (val > 255) return false;
+        o[i] = val;
+        if (i < 3) {
+            if (*p++ != '.') return false;
+        }
+    }
+    if (*p != 0) return false;
+    return o[0] == 10 || (o[0] == 192 && o[1] == 168) || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) ||
+           (o[0] == 169 && o[1] == 254);
+}
+
 static bool host_allowed(const char *host)
 {
     if (!host || !host[0]) return false;
@@ -126,6 +149,21 @@ static bool host_allowed(const char *host)
     }
     char clean[64];
     strlcpy(clean, host, sizeof(clean));
+    if (clean[0] == '[') {
+        /* Link-local IPv6 literal, e.g. [fe80::1] or [fe80::1]:80 */
+        char *rb = strchr(clean, ']');
+        if (!rb) return false;
+        if (rb[1] == ':') {
+            if (!rb[2]) return false;
+            for (const char *p = rb + 2; *p; p++) {
+                if (!isdigit((unsigned char)*p)) return false;
+            }
+        } else if (rb[1] != 0) {
+            return false;
+        }
+        *rb = 0;
+        return strncasecmp(clean + 1, "fe80:", 5) == 0;
+    }
     char *colon = strchr(clean, ':');
     if (colon) {
         if (!colon[1]) return false;
@@ -134,9 +172,15 @@ static bool host_allowed(const char *host)
         }
         *colon = 0;
     }
-    if (strcasecmp(clean, "orbit.local") == 0) return true;
+    size_t len = strlen(clean);
+    if (len > 1 && clean[len - 1] == '.') clean[len - 1] = 0; /* strip trailing DNS root dot */
+    if (strcasecmp(clean, "orbit.local") == 0 || strcasecmp(clean, "orbit") == 0 ||
+        strcasecmp(clean, "orbit.lan") == 0 || strcasecmp(clean, "orbit.home") == 0) {
+        return true;
+    }
     if (strcmp(clean, "192.168.4.1") == 0) return true;
     if (S.wifi.ip[0] && strcmp(clean, S.wifi.ip) == 0) return true;
+    if (is_private_ipv4(clean)) return true;
     return false;
 }
 
@@ -707,6 +751,22 @@ bool web_update_window_open(void)
     if (!open) update_until_us = 0;
     if (web_mux) xSemaphoreGive(web_mux);
     return open;
+}
+
+void web_update_window_touch(void)
+{
+    web_locks_init();
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    if (update_until_us > 0) update_until_us = esp_timer_get_time() + (int64_t)UPDATE_WINDOW_S * 1000000LL;
+    if (web_mux) xSemaphoreGive(web_mux);
+}
+
+void web_update_window_clear(void)
+{
+    web_locks_init();
+    if (web_mux) xSemaphoreTake(web_mux, portMAX_DELAY);
+    update_until_us = 0;
+    if (web_mux) xSemaphoreGive(web_mux);
 }
 
 int svc_update_allow(void)

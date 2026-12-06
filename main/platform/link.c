@@ -42,7 +42,7 @@ static const char *TAG = "link";
 
 #define PHOTO_BLOB_MAX 100000
 
-enum { BULK_ART = 1, BULK_MIC = 2, BULK_SPEECH = 3, BULK_PHOTO = 16 };
+enum { BULK_ART = 1, BULK_MIC = 2, BULK_SPEECH = 3, BULK_PHOTO = 16, BULK_OTA = 17 };
 
 static volatile bool app, can_agent;
 static volatile uint8_t phone_caps; /* LINK_CAP_ bits from the app's hello */
@@ -476,6 +476,7 @@ void link_bulk_rx(const uint8_t *frame, size_t len)
     if (frame[0] == BULK_ART && art_rx.buf) art_frame(frame[1], frame + 2, len - 2);
     else if (frame[0] == BULK_PHOTO && photo_rx.buf) photo_frame(frame[1], frame + 2, len - 2);
     else if (frame[0] == BULK_SPEECH && speech) speech_frame(frame[1], frame + 2, len - 2);
+    else if (frame[0] == BULK_OTA) more_ota_frame(frame[1], frame + 2, len - 2);
 }
 
 static void send_hello(void)
@@ -484,7 +485,7 @@ static void send_hello(void)
     snprintf(line, sizeof(line),
              "{\"t\":\"orbit\",\"v\":1,\"fw\":\"Orbit %s\",\"caps\":[\"art\",\"music2\",\"agent\","
              "\"place\",\"agenda\",\"photos\",\"cfg\",\"act\",\"replies\",\"phone\","
-             "\"busy\",\"day\"],"
+             "\"busy\",\"day\",\"ota\"],"
              "\"art\":{\"w\":%d,\"h\":%d,\"max\":%d},\"agenda\":{\"max\":%d,\"days\":%d},\"mtu\":256}",
              ORBIT_VERSION, ART_SIDE, ART_SIDE, ART_MAX, AGENDA_MAX, AGENDA_DAYS);
     gb_send(line);
@@ -589,7 +590,7 @@ bool link_handle(const char *type, cJSON *msg)
     }
     if (strcmp(type, "place") == 0 || strcmp(type, "agenda") == 0 || strcmp(type, "busy") == 0 ||
         strcmp(type, "day") == 0 || strcmp(type, "replies") == 0 || strcmp(type, "phone") == 0 ||
-        strcmp(type, "cfg") == 0 || strcmp(type, "photos") == 0) {
+        strcmp(type, "cfg") == 0 || strcmp(type, "photos") == 0 || strcmp(type, "ota") == 0) {
         if (!ble_encrypted() || !app) return true;
     }
     return more_handle(type, msg);
@@ -741,6 +742,7 @@ void link_reset(void)
     phone_caps = 0;
     rx_drop(&art_rx);
     rx_drop(&photo_rx);
+    more_ota_reset();
     free(speech);
     speech = NULL;
     events_flush(); /* nothing the phone said may outlive its connection */

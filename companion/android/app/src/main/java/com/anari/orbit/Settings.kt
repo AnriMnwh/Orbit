@@ -27,6 +27,7 @@ data class OtaProgress(
     val progress: Float? = null,
     val status: String = "",
     val isError: Boolean = false,
+    val viaBle: Boolean = false,
 )
 
 /** What the setup screen shows. Written by the services, read by the screen. */

@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FirmwareUpdate(watch: WatchState) {
     val context = LocalContext.current
@@ -77,12 +80,14 @@ internal fun FirmwareUpdate(watch: WatchState) {
         }
     }
 
+    val canBleOta = watch.connected && watch.orbitLink && "ota" in watch.caps
+
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (watch.firmware.isNotEmpty()) {
             Text("Current: ${watch.firmware}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (ota != null) {
-            val where = ota.ip.ifBlank { "connecting to Wi-Fi…" }
+            val where = ota.ip.ifBlank { if (canBleOta) "Bluetooth ready" else "connecting to Wi-Fi…" }
             Text(
                 "Watch ready for update ($where · PIN ${ota.pin})",
                 style = MaterialTheme.typography.bodyMedium,
@@ -90,8 +95,19 @@ internal fun FirmwareUpdate(watch: WatchState) {
             )
         } else {
             Text(
-                "On the watch, open Settings > System > Allow update, then choose orbit.bin below.",
+                if (canBleOta) {
+                    "On the watch, tap Settings > System > Allow update, then choose orbit.bin to install directly over Bluetooth (or Wi-Fi)."
+                } else {
+                    "On the watch, open Settings > System > Allow update, then choose orbit.bin below."
+                },
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (watch.connected && watch.orbitLink && !canBleOta) {
+            Text(
+                "This watch firmware updates over Wi-Fi first; after updating, future updates work directly over Bluetooth.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -104,7 +120,7 @@ internal fun FirmwareUpdate(watch: WatchState) {
                 onClick = { picker.launch(arrayOf("*/*")) },
             )
             TextButton(onClick = { manual = !manual }) {
-                Text(if (manual) "Hide IP/PIN" else "Enter IP & PIN")
+                Text(if (manual) "Hide Wi-Fi IP/PIN" else "Wi-Fi IP & PIN")
             }
         }
 
@@ -146,31 +162,55 @@ internal fun FirmwareUpdate(watch: WatchState) {
             )
         }
 
-        val canInstall = pickedUri != null && otaState.progress == null && OtaUpdater.isLocalHost(host) && pin.length == 6
-        MetroButton(
-            text = if (otaState.progress != null) "Installing…" else "Install firmware",
-            primary = true,
-            enabled = canInstall,
-            onClick = {
-                val uri = pickedUri ?: return@MetroButton
-                val targetHost = host
-                val targetPin = pin
-                Hub.otaProgress.value = OtaProgress(progress = 0f, status = "Uploading firmware…", isError = false)
-                Hub.appScope.launch {
-                    val result = OtaUpdater.upload(appContext, uri, targetHost, targetPin) { p ->
-                        Hub.otaProgress.value = OtaProgress(progress = p, status = "Uploading firmware…", isError = false)
-                    }
-                    result.onSuccess {
-                        Hub.otaProgress.value = OtaProgress(progress = null, status = "Installed! The watch is restarting.", isError = false)
-                    }.onFailure { err ->
-                        Hub.otaProgress.value = OtaProgress(
-                            progress = null,
-                            status = "Update failed: ${err.message ?: "unknown error"}",
-                            isError = true,
-                        )
-                    }
-                }
-            },
-        )
+        val canWifiInstall = pickedUri != null && otaState.progress == null && OtaUpdater.isLocalHost(host) && pin.length == 6
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (canBleOta) {
+                MetroButton(
+                    text = if (otaState.progress != null && otaState.viaBle) "Installing…" else "Install over Bluetooth",
+                    primary = true,
+                    enabled = pickedUri != null && otaState.progress == null,
+                    onClick = {
+                        val uri = pickedUri ?: return@MetroButton
+                        Hub.service?.startBleOta(uri)
+                    },
+                )
+            }
+            if (otaState.progress != null && otaState.viaBle) {
+                MetroButton(
+                    text = "Cancel",
+                    primary = false,
+                    onClick = { Hub.service?.cancelBleOta() },
+                )
+            } else if (!canBleOta || manual || ota?.ip?.isNotBlank() == true) {
+                MetroButton(
+                    text = if (otaState.progress != null && !otaState.viaBle) "Installing…" else "Install over Wi-Fi",
+                    primary = !canBleOta,
+                    enabled = canWifiInstall,
+                    onClick = {
+                        val uri = pickedUri ?: return@MetroButton
+                        val targetHost = host
+                        val targetPin = pin
+                        Hub.otaProgress.value = OtaProgress(progress = 0f, status = "Uploading over Wi-Fi…", isError = false, viaBle = false)
+                        Hub.appScope.launch {
+                            val result = OtaUpdater.upload(appContext, uri, targetHost, targetPin) { p ->
+                                Hub.otaProgress.value = OtaProgress(progress = p, status = "Uploading over Wi-Fi…", isError = false, viaBle = false)
+                            }
+                            result.onSuccess {
+                                Hub.otaProgress.value = OtaProgress(progress = null, status = "Installed! The watch is restarting.", isError = false)
+                            }.onFailure { err ->
+                                Hub.otaProgress.value = OtaProgress(
+                                    progress = null,
+                                    status = "Update failed: ${err.message ?: "unknown error"}",
+                                    isError = true,
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        }
     }
 }

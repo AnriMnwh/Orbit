@@ -31,13 +31,14 @@ object Link {
     const val KIND_MIC = 2
     const val KIND_SPEECH = 3
     const val KIND_PHOTO = 16
+    const val KIND_OTA = 17
 
     /** Longest line the phone may send; the watch drops anything over 1500 bytes whole. */
     const val MAX_LINE = 1000
 
     val CAPS = listOf(
         "art", "music2", "agent", "photos", "agenda", "place", "cfg", "act", "replies", "phone",
-        "busy", "day",
+        "busy", "day", "ota",
     )
 
     /** One message to the watch, wrapped the way Gadgetbridge wraps it. */

@@ -62,6 +62,8 @@ class WatchLink(
 
     /** True between asking for the fast connection rate and asking for the frugal one again. */
     private var fast = false
+    /** Keeps high connection priority across multi-chunk transfers (BLE OTA). */
+    private var holdFast = false
 
     @Volatile var up = false
         private set
@@ -133,6 +135,7 @@ class WatchLink(
         inFlight = null
         retries = 0
         fast = false
+        holdFast = false
         lines.reset()
         gatt?.let {
             try {
@@ -197,7 +200,20 @@ class WatchLink(
         return true
     }
 
+    fun holdHighPriority(on: Boolean) {
+        holdFast = on
+        if (on) {
+            if (!fast) {
+                fast = true
+                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+            }
+        } else if (fast && bulk.none { it is Write }) {
+            relax()
+        }
+    }
+
     private fun relax() {
+        if (holdFast) return
         fast = false
         gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
     }

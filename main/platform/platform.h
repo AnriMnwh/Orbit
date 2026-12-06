@@ -78,6 +78,8 @@ void net_rejoin(void); /* after the saved home network changed */
 void web_enable(bool on);
 const char *web_pin_get(void);
 bool web_update_window_open(void);
+void web_update_window_touch(void);
+void web_update_window_clear(void);
 
 /* --- ble*.c --- */
 void ble_init(void);
@@ -140,6 +142,8 @@ void more_gone(void);   /* the app went away (LVGL thread) */
 void more_photo(uint8_t *jpg, size_t len, uint32_t crc, const char *key);
 bool more_photo_busy(void);
 void more_ota_notify(void);
+void more_ota_frame(uint8_t seq, const uint8_t *payload, size_t len);
+void more_ota_reset(void);
 
 /* --- agent.c, used by link.c --- */
 const char *agent_tools_json(void);

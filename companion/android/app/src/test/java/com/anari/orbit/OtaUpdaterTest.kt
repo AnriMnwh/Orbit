@@ -10,11 +10,15 @@ class OtaUpdaterTest {
     fun `accepts orbit local and private rfc1918 ipv4 hosts with optional valid ports`() {
         assertTrue(OtaUpdater.isLocalHost("orbit.local"))
         assertTrue(OtaUpdater.isLocalHost("ORBIT.LOCAL:80"))
+        assertTrue(OtaUpdater.isLocalHost("orbit.local."))
+        assertTrue(OtaUpdater.isLocalHost("http://orbit.local/"))
+        assertTrue(OtaUpdater.isLocalHost("orbit"))
         assertTrue(OtaUpdater.isLocalHost("192.168.4.1"))
-        assertTrue(OtaUpdater.isLocalHost("192.168.1.42:8080"))
+        assertTrue(OtaUpdater.isLocalHost("http://192.168.1.42:8080/"))
         assertTrue(OtaUpdater.isLocalHost("10.0.0.1"))
         assertTrue(OtaUpdater.isLocalHost("172.16.0.1"))
         assertTrue(OtaUpdater.isLocalHost("172.31.255.254:65535"))
+        assertTrue(OtaUpdater.isLocalHost("169.254.1.2"))
     }
 
     @Test

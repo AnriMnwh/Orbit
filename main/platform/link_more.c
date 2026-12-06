@@ -18,13 +18,18 @@
  * Written against the protocol document; never run against the app.
  */
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 
 #include "json_util.h"
@@ -534,6 +539,270 @@ static void photos_message(cJSON *msg)
     }
 }
 
+/* ---------------------------------------------------------------- ble ota
+ * Receives firmware chunks over the encrypted BLE bulk channel (BULK_OTA = 17).
+ * Control lines and bulk frames arrive on Bluetooth's task; flash writes run on
+ * a dedicated internal-RAM-stack worker task so NimBLE never blocks on flash. */
+
+#define BLE_OTA_CHUNK_MAX 16384
+#define BLE_OTA_MIN_SIZE 100000
+
+enum { OTA_ST_IDLE = 0, OTA_ST_WAIT_CHUNK, OTA_ST_RX_CHUNK, OTA_ST_BUSY };
+enum { OTA_CMD_BEGIN = 1, OTA_CMD_WRITE, OTA_CMD_END, OTA_CMD_ABORT };
+
+typedef struct {
+    uint8_t cmd;
+    uint32_t gen;
+    size_t len;
+    uint32_t crc;
+} ota_cmd_t;
+
+static QueueHandle_t ota_q;
+static volatile uint8_t ota_state;
+static volatile uint32_t ota_gen;
+static uint8_t *ota_buf;
+static size_t ota_total, ota_offset, ota_chunk_cap, ota_chunk_len, ota_got;
+static uint32_t ota_total_crc, ota_chunk_crc, ota_running_crc;
+static uint8_t ota_seq;
+
+/* Owned exclusively by ota_task. */
+static esp_ota_handle_t ota_handle;
+static const esp_partition_t *ota_slot;
+static bool ota_open;
+
+static uint32_t crc32_step(uint32_t c, const uint8_t *p, size_t n)
+{
+    while (n--) {
+        c ^= *p++;
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return c;
+}
+
+static void ota_send(const char *fmt, ...)
+{
+    char line[128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    gb_send_wait(line);
+}
+
+static void ota_cleanup_worker(void)
+{
+    if (ota_open) {
+        esp_ota_abort(ota_handle);
+        ota_handle = 0;
+        ota_open = false;
+    }
+    ota_slot = NULL;
+}
+
+static void ota_task(void *arg)
+{
+    LV_UNUSED(arg);
+    ota_cmd_t c;
+    for (;;) {
+        if (xQueueReceive(ota_q, &c, portMAX_DELAY) != pdTRUE) continue;
+        if (c.cmd == OTA_CMD_ABORT) {
+            ota_cleanup_worker();
+            continue;
+        }
+        if (c.gen != ota_gen) continue;
+
+        if (c.cmd == OTA_CMD_BEGIN) {
+            ota_cleanup_worker();
+            ota_slot = esp_ota_get_next_update_partition(NULL);
+            if (!ota_slot || c.len < BLE_OTA_MIN_SIZE || c.len > ota_slot->size) {
+                ota_state = OTA_ST_IDLE;
+                ota_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"size\"}");
+                continue;
+            }
+            if (esp_ota_begin(ota_slot, OTA_WITH_SEQUENTIAL_WRITES, &ota_handle) != ESP_OK) {
+                ota_slot = NULL;
+                ota_state = OTA_ST_IDLE;
+                ota_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"begin\"}");
+                continue;
+            }
+            ota_open = true;
+            ota_offset = 0;
+            ota_running_crc = 0xFFFFFFFFu;
+            ota_state = OTA_ST_WAIT_CHUNK;
+            ota_send("{\"t\":\"ota\",\"n\":\"ready\",\"off\":0,\"chunk\":%u}", (unsigned)ota_chunk_cap);
+        } else if (c.cmd == OTA_CMD_WRITE) {
+            if (!ota_open || !ota_buf || c.len == 0 || c.len > ota_chunk_cap) {
+                ota_cleanup_worker();
+                ota_state = OTA_ST_IDLE;
+                ota_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"state\"}");
+                continue;
+            }
+            if (link_crc32(ota_buf, c.len) != c.crc) {
+                ota_state = OTA_ST_WAIT_CHUNK;
+                ota_send("{\"t\":\"ota\",\"n\":\"nak\",\"off\":%u,\"why\":\"crc\"}", (unsigned)ota_offset);
+                continue;
+            }
+            if (esp_ota_write(ota_handle, ota_buf, c.len) != ESP_OK) {
+                ota_cleanup_worker();
+                ota_state = OTA_ST_IDLE;
+                ota_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"write\"}");
+                continue;
+            }
+            ota_running_crc = crc32_step(ota_running_crc, ota_buf, c.len);
+            ota_offset += c.len;
+            web_update_window_touch();
+            ota_state = OTA_ST_WAIT_CHUNK;
+            ota_send("{\"t\":\"ota\",\"n\":\"ack\",\"off\":%u}", (unsigned)ota_offset);
+        } else if (c.cmd == OTA_CMD_END) {
+            bool ok = ota_open && ota_offset == ota_total && (~ota_running_crc) == ota_total_crc;
+            if (ok) ok = esp_ota_end(ota_handle) == ESP_OK && esp_ota_set_boot_partition(ota_slot) == ESP_OK;
+            else if (ota_open) esp_ota_abort(ota_handle);
+            ota_open = false;
+            ota_handle = 0;
+            ota_slot = NULL;
+            ota_state = OTA_ST_IDLE;
+            if (!ok) {
+                ota_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"verify\"}");
+                continue;
+            }
+            web_update_window_clear();
+            ota_send("{\"t\":\"ota\",\"n\":\"done\",\"ok\":true}");
+            ESP_LOGI(TAG, "BLE OTA installed (%u bytes), restarting", (unsigned)ota_total);
+            vTaskDelay(pdMS_TO_TICKS(1200));
+            esp_restart();
+        }
+    }
+}
+
+static bool ota_worker_ensure(void)
+{
+    if (!ota_buf) ota_buf = heap_caps_malloc(BLE_OTA_CHUNK_MAX, MALLOC_CAP_SPIRAM);
+    if (!ota_buf) return false;
+    if (!ota_q) ota_q = xQueueCreate(6, sizeof(ota_cmd_t));
+    if (!ota_q) return false;
+    static bool started;
+    if (!started) {
+        /* Internal-RAM stack is mandatory because esp_ota_write disables cache. */
+        started = xTaskCreate(ota_task, "ble-ota", 4096, NULL, 3, NULL) == pdPASS;
+    }
+    return started;
+}
+
+static bool parse_hex32(const char *s, uint32_t *out)
+{
+    if (!s || !s[0]) return false;
+    char *end = NULL;
+    unsigned long v = strtoul(s, &end, 16);
+    if (!end || *end != 0) return false;
+    *out = (uint32_t)v;
+    return true;
+}
+
+void more_ota_reset(void)
+{
+    ota_gen++;
+    ota_state = OTA_ST_IDLE;
+    ota_got = 0;
+    ota_chunk_len = 0;
+    if (ota_q) {
+        ota_cmd_t c = {.cmd = OTA_CMD_ABORT, .gen = ota_gen};
+        xQueueSend(ota_q, &c, 0);
+    }
+}
+
+void more_ota_frame(uint8_t seq, const uint8_t *payload, size_t len)
+{
+    if (ota_state != OTA_ST_RX_CHUNK || !ota_buf) return;
+    if (seq != ota_seq || ota_got + len > ota_chunk_len) {
+        ota_state = OTA_ST_WAIT_CHUNK;
+        char line[72];
+        snprintf(line, sizeof(line), "{\"t\":\"ota\",\"n\":\"nak\",\"off\":%u,\"why\":\"lost\"}", (unsigned)ota_offset);
+        gb_send(line);
+        return;
+    }
+    memcpy(ota_buf + ota_got, payload, len);
+    ota_got += len;
+    ota_seq++;
+    if (ota_got < ota_chunk_len) return;
+
+    ota_state = OTA_ST_BUSY;
+    ota_cmd_t c = {.cmd = OTA_CMD_WRITE, .gen = ota_gen, .len = ota_chunk_len, .crc = ota_chunk_crc};
+    if (!ota_q || xQueueSend(ota_q, &c, 0) != pdTRUE) {
+        ota_state = OTA_ST_WAIT_CHUNK;
+        char line[72];
+        snprintf(line, sizeof(line), "{\"t\":\"ota\",\"n\":\"nak\",\"off\":%u,\"why\":\"busy\"}", (unsigned)ota_offset);
+        gb_send(line);
+    }
+}
+
+static void ota_message(cJSON *msg)
+{
+    const char *n = json_str(msg, "n");
+    if (strcmp(n, "begin") == 0) {
+        if (!web_update_window_open()) {
+            gb_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"allow\"}");
+            return;
+        }
+        if (ota_state == OTA_ST_BUSY) {
+            gb_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"busy\"}");
+            return;
+        }
+        double dlen = json_num(msg, "len", 0);
+        int chunk = (int)json_num(msg, "chunk", BLE_OTA_CHUNK_MAX);
+        uint32_t crc = 0;
+        if (!isfinite(dlen) || dlen < BLE_OTA_MIN_SIZE || dlen > 4194304.0 || !parse_hex32(json_str(msg, "crc"), &crc)) {
+            gb_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"size\"}");
+            return;
+        }
+        if (!ota_worker_ensure()) {
+            gb_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"memory\"}");
+            return;
+        }
+        ota_gen++;
+        ota_total = (size_t)dlen;
+        ota_total_crc = crc;
+        ota_chunk_cap = (size_t)within(chunk, 4096, BLE_OTA_CHUNK_MAX);
+        ota_offset = 0;
+        ota_got = 0;
+        ota_chunk_len = 0;
+        ota_state = OTA_ST_BUSY;
+        web_update_window_touch();
+        ota_cmd_t c = {.cmd = OTA_CMD_BEGIN, .gen = ota_gen, .len = ota_total, .crc = ota_total_crc};
+        if (xQueueSend(ota_q, &c, 0) != pdTRUE) {
+            ota_state = OTA_ST_IDLE;
+            gb_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"busy\"}");
+        }
+    } else if (strcmp(n, "chunk") == 0) {
+        if (ota_state != OTA_ST_WAIT_CHUNK && ota_state != OTA_ST_RX_CHUNK) return;
+        double doff = json_num(msg, "off", -1), dlen = json_num(msg, "len", 0);
+        uint32_t crc = 0;
+        if (!isfinite(doff) || !isfinite(dlen) || (size_t)doff != ota_offset || dlen <= 0 ||
+            (size_t)dlen > ota_chunk_cap || ota_offset + (size_t)dlen > ota_total ||
+            !parse_hex32(json_str(msg, "crc"), &crc)) {
+            char line[72];
+            snprintf(line, sizeof(line), "{\"t\":\"ota\",\"n\":\"nak\",\"off\":%u,\"why\":\"param\"}", (unsigned)ota_offset);
+            gb_send(line);
+            return;
+        }
+        ota_chunk_len = (size_t)dlen;
+        ota_chunk_crc = crc;
+        ota_got = 0;
+        ota_seq = 0;
+        ota_state = OTA_ST_RX_CHUNK;
+        web_update_window_touch();
+    } else if (strcmp(n, "end") == 0) {
+        if (ota_state != OTA_ST_WAIT_CHUNK) return;
+        ota_state = OTA_ST_BUSY;
+        ota_cmd_t c = {.cmd = OTA_CMD_END, .gen = ota_gen};
+        if (!ota_q || xQueueSend(ota_q, &c, 0) != pdTRUE) {
+            ota_state = OTA_ST_IDLE;
+            gb_send("{\"t\":\"ota\",\"n\":\"err\",\"why\":\"busy\"}");
+        }
+    } else if (strcmp(n, "abort") == 0) {
+        more_ota_reset();
+    }
+}
+
 /* --------------------------------------------------------------- dispatch */
 
 bool more_handle(const char *type, cJSON *msg)
@@ -546,6 +815,7 @@ bool more_handle(const char *type, cJSON *msg)
     else if (strcmp(type, "phone") == 0) phone_message(msg);
     else if (strcmp(type, "cfg") == 0) cfg_message(msg);
     else if (strcmp(type, "photos") == 0) photos_message(msg);
+    else if (strcmp(type, "ota") == 0) ota_message(msg);
     else return false;
     return true;
 }
