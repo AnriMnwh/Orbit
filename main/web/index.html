@@ -581,11 +581,15 @@ $('fwBtn').onclick = async () => {
 };
 
 // ---- custom watch faces
-const FSTYLES = ['Digital', 'Compact', 'Analog', 'Minimal'];
+const FSTYLES = ['Digital', 'Compact', 'Analog', 'Minimal', 'LCD', 'Neon', 'Flip', 'Dot', 'Comet'];
+const FFX = ['None', 'Stars', 'Meteors', 'Grid', 'Halo'];
+const FRIM = ['Off', 'Date', 'Battery', 'Steps', 'Weather', 'Custom'];
 let faceList = [], facesLoaded = false;
 
 function faceRow(f, i) {
   const styles = FSTYLES.map((s, k) => `<option value="${k}" ${f.style == k ? 'selected' : ''}>${s}</option>`).join('');
+  const fxs = FFX.map((s, k) => `<option value="${k}" ${(f.fx || 0) == k ? 'selected' : ''}>${s}</option>`).join('');
+  const rims = FRIM.map((s, k) => `<option value="${k}" ${(f.rim_bind || 0) == k ? 'selected' : ''}>${s}</option>`).join('');
   const accs = ACCENTS.map((a, k) => `<option value="${k}" ${f.accent == k ? 'selected' : ''}>${a[0]}</option>`).join('');
   return `<div class="item" data-fi="${i}">
     <div class="item-head"><span>Custom face ${i + 1}</span>
@@ -593,16 +597,23 @@ function faceRow(f, i) {
     </div>
     <div class="row">
       <div><label>Name</label><input data-ff="name" maxlength="15" placeholder="Face ${i + 1}" value="${esc(f.name || '')}"></div>
-      <div><label>Layout</label><select data-ff="style">${styles}</select></div>
+      <div><label>Clock style</label><select data-ff="style">${styles}</select></div>
+      <div><label>Effect</label><select data-ff="fx">${fxs}</select></div>
     </div>
     <div class="row">
       <div><label>Accent</label><select data-ff="accent">${accs}</select></div>
       <div><label>Background</label><input data-ff="bg" type="color" value="${safeColor(f.bg)}"></div>
       <div><label>Photo # (0=colour)</label><input data-ff="photo_idx" type="number" min="0" max="60" value="${Number(f.photo_idx) || 0}"></div>
     </div>
+    <div class="row">
+      <div><label>Curved rim</label><select data-ff="rim_bind">${rims}</select></div>
+      <div><label>Rim text</label><input data-ff="rim_text" maxlength="23" placeholder="Optional" value="${esc(f.rim_text || '')}"></div>
+      <div><label>Scale %</label><input data-ff="clock_scale" type="number" min="70" max="130" value="${Number(f.clock_scale) || 100}"></div>
+    </div>
     <div class="mods">
       <label><input type="checkbox" data-ff="show_date" ${f.show_date ? 'checked' : ''}>Show date</label>
       <label><input type="checkbox" data-ff="show_comps" ${f.show_comps ? 'checked' : ''}>Show stats</label>
+      <label><input type="checkbox" data-ff="show_sec" ${f.show_sec !== false ? 'checked' : ''}>Show seconds</label>
     </div></div>`;
 }
 function renderFaces() {
@@ -616,15 +627,27 @@ function renderFaces() {
   $('faceSave').disabled = !facesLoaded;
 }
 function readFaces() {
-  return [...$('faces').querySelectorAll('[data-fi]')].map(r => ({
-    name: r.querySelector('[data-ff=name]').value.trim() || 'Custom',
-    style: +r.querySelector('[data-ff=style]').value,
-    accent: +r.querySelector('[data-ff=accent]').value,
-    bg: safeColor(r.querySelector('[data-ff=bg]').value),
-    photo_idx: +r.querySelector('[data-ff=photo_idx]').value || 0,
-    show_date: r.querySelector('[data-ff=show_date]').checked,
-    show_comps: r.querySelector('[data-ff=show_comps]').checked,
-  }));
+  return [...$('faces').querySelectorAll('[data-fi]')].map((r, i) => {
+    const prev = faceList[i] || {};
+    const accent = +r.querySelector('[data-ff=accent]').value;
+    const out = {
+      ...prev,
+      name: r.querySelector('[data-ff=name]').value.trim() || 'Custom',
+      style: +r.querySelector('[data-ff=style]').value,
+      fx: +r.querySelector('[data-ff=fx]').value,
+      accent,
+      bg: safeColor(r.querySelector('[data-ff=bg]').value),
+      photo_idx: +r.querySelector('[data-ff=photo_idx]').value || 0,
+      rim_bind: +r.querySelector('[data-ff=rim_bind]').value,
+      rim_text: r.querySelector('[data-ff=rim_text]').value.trim(),
+      clock_scale: Math.min(120, Math.max(70, +r.querySelector('[data-ff=clock_scale]').value || 100)),
+      show_date: r.querySelector('[data-ff=show_date]').checked,
+      show_comps: r.querySelector('[data-ff=show_comps]').checked,
+      show_sec: r.querySelector('[data-ff=show_sec]').checked,
+    };
+    if (accent !== prev.accent) delete out.accent_hex;
+    return out;
+  });
 }
 async function faces() {
   faceList = await api('/api/faces');
@@ -635,7 +658,7 @@ $('faceAdd').onclick = () => {
   if (!facesLoaded) return;
   faceList = readFaces();
   if (faceList.length >= 6) return;
-  faceList.push({ name: 'Face ' + (faceList.length + 1), style: 0, accent: faceList.length % ACCENTS.length, bg: '#000000', photo_idx: 0, show_date: true, show_comps: true });
+  faceList.push({ name: 'Face ' + (faceList.length + 1), style: 8, fx: 1, accent: faceList.length % ACCENTS.length, bg: '#000000', photo_idx: 0, rim_bind: 1, rim_text: '', clock_scale: 100, show_date: true, show_comps: true, show_sec: true });
   renderFaces();
 };
 $('faceSave').onclick = async () => {

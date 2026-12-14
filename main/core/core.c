@@ -9,6 +9,7 @@ orbit_state_t S = {
     .batt = {.percent = -1},
     .media = {.volume = -1},
     .cam = {.battery = -1, .shots_left = -1},
+    .radio = {.station_idx = -1},
 };
 
 /* --------------------------------------------------------------------- bus */
@@ -177,9 +178,18 @@ void settings_load(void)
     if (CFG.volume > 100) CFG.volume = 70;
     if (CFG.step_goal < 1000) CFG.step_goal = 8000;
     CFG.theme_light = CFG.theme_light ? 1 : 0;
+    uint16_t seen_t = 0;
+    uint8_t packed_t[TILE_SLOTS] = {0};
+    int tcount = 0;
     for (int i = 0; i < TILE_SLOTS; i++) {
-        if (CFG.tiles[i] >= TILE_KINDS) CFG.tiles[i] = TILE_NONE;
+        uint8_t t = CFG.tiles[i];
+        if (t == TILE_NONE) break;
+        if (t < TILE_KINDS && !(seen_t & (1u << t))) {
+            seen_t |= (uint16_t)(1u << t);
+            packed_t[tcount++] = t;
+        }
     }
+    memcpy(CFG.tiles, packed_t, sizeof(CFG.tiles));
     /* Validate face_order: keep unique valid faces packed at the front. */
     uint8_t seen = 0, packed[FACE_COUNT];
     int count = 0;
@@ -280,6 +290,22 @@ void macro_fire(int index)
 /* ----------------------------------------------------------- custom faces */
 
 typedef struct {
+    char name[16];
+    uint8_t style;
+    uint8_t accent;
+    uint8_t photo_idx;
+    uint8_t show_date;
+    uint8_t show_comps;
+    uint32_t bg_hex;
+} custom_face_v1_t;
+
+typedef struct {
+    uint8_t count;
+    custom_face_v1_t items[CUSTOM_FACE_MAX];
+} custom_faces_v1_blob_t;
+
+typedef struct {
+    uint8_t version;
     uint8_t count;
     custom_face_t items[CUSTOM_FACE_MAX];
 } custom_faces_blob_t;
@@ -287,48 +313,126 @@ typedef struct {
 custom_face_t CUSTOM_FACES[CUSTOM_FACE_MAX];
 int CUSTOM_FACE_COUNT;
 uint32_t CUSTOM_FACES_GEN;
+static bool cf_preview_on;
+static custom_face_t cf_preview_item;
+
+static void custom_face_sanitize(custom_face_t *f)
+{
+    f->name[sizeof(f->name) - 1] = 0;
+    f->rim_text[sizeof(f->rim_text) - 1] = 0;
+    if (!f->name[0]) strlcpy(f->name, "Custom", sizeof(f->name));
+    if (f->style >= CF_STYLE_COUNT) f->style = CF_STYLE_DIGITAL;
+    if (f->accent >= ACCENT_COUNT) f->accent = 0;
+    if (f->fx >= CF_FX_COUNT) f->fx = CF_FX_NONE;
+    if (f->rim_bind >= CF_RIM_COUNT) f->rim_bind = CF_RIM_NONE;
+    if (f->clock_x < -60) f->clock_x = -60;
+    if (f->clock_x > 60) f->clock_x = 60;
+    if (f->clock_y < -70) f->clock_y = -70;
+    if (f->clock_y > 70) f->clock_y = 70;
+    if (f->date_x < -60) f->date_x = -60;
+    if (f->date_x > 60) f->date_x = 60;
+    if (f->date_y < -80) f->date_y = -80;
+    if (f->date_y > 80) f->date_y = 80;
+    if (f->comp_y < -80) f->comp_y = -80;
+    if (f->comp_y > 45) f->comp_y = 45;
+    if (f->clock_scale == 0) f->clock_scale = 100;
+    if (f->clock_scale < 70) f->clock_scale = 70;
+    if (f->clock_scale > 120) f->clock_scale = 120;
+}
 
 static void custom_faces_defaults(void)
 {
-    CUSTOM_FACE_COUNT = 2;
+    CUSTOM_FACE_COUNT = 3;
     memset(CUSTOM_FACES, 0, sizeof(CUSTOM_FACES));
     CUSTOM_FACES[0] = (custom_face_t){
-        .name = "Zune", .style = CF_STYLE_MINIMAL, .accent = 0,
-        .photo_idx = 0, .show_date = 1, .show_comps = 0, .bg_hex = 0x000000,
+        .name = "Comet", .style = CF_STYLE_COMET, .accent = 2, .fx = CF_FX_STARS,
+        .show_date = 1, .show_comps = 0, .show_sec = 1, .rim_bind = CF_RIM_DATE,
+        .clock_scale = 100, .bg_hex = 0x000000,
     };
     CUSTOM_FACES[1] = (custom_face_t){
-        .name = "Ember", .style = CF_STYLE_COMPACT, .accent = 1,
-        .photo_idx = 0, .show_date = 1, .show_comps = 1, .bg_hex = 0x0E0704,
+        .name = "Neon", .style = CF_STYLE_NEON, .accent = 0, .fx = CF_FX_GRID,
+        .show_date = 1, .show_comps = 1, .show_sec = 1, .rim_bind = CF_RIM_BATTERY,
+        .clock_scale = 100, .bg_hex = 0x050208,
+    };
+    CUSTOM_FACES[2] = (custom_face_t){
+        .name = "Retro LCD", .style = CF_STYLE_LCD, .accent = 3, .fx = CF_FX_NONE,
+        .show_date = 1, .show_comps = 1, .show_sec = 1, .rim_bind = CF_RIM_STEPS,
+        .clock_scale = 100, .bg_hex = 0x040A04,
     };
 }
 
 void custom_faces_load(void)
 {
     custom_faces_blob_t b;
-    if (!svc_kv_load("cfaces", &b, sizeof(b)) || b.count == 0 || b.count > CUSTOM_FACE_MAX) {
-        custom_faces_defaults();
+    if (svc_kv_load("cfaces2", &b, sizeof(b)) && b.version == 2 && b.count > 0 && b.count <= CUSTOM_FACE_MAX) {
+        CUSTOM_FACE_COUNT = b.count;
+        memcpy(CUSTOM_FACES, b.items, sizeof(CUSTOM_FACES));
+        for (int i = 0; i < CUSTOM_FACE_COUNT; i++) custom_face_sanitize(&CUSTOM_FACES[i]);
+        if (CFG.custom_face >= CUSTOM_FACE_COUNT) CFG.custom_face = 0;
         return;
     }
-    CUSTOM_FACE_COUNT = b.count;
-    memcpy(CUSTOM_FACES, b.items, sizeof(CUSTOM_FACES));
-    for (int i = 0; i < CUSTOM_FACE_COUNT; i++) {
-        CUSTOM_FACES[i].name[sizeof(CUSTOM_FACES[i].name) - 1] = 0;
-        if (CUSTOM_FACES[i].style >= CF_STYLE_COUNT) CUSTOM_FACES[i].style = CF_STYLE_DIGITAL;
-        if (CUSTOM_FACES[i].accent >= ACCENT_COUNT) CUSTOM_FACES[i].accent = 0;
+    custom_faces_v1_blob_t v1;
+    if (svc_kv_load("cfaces", &v1, sizeof(v1)) && v1.count > 0 && v1.count <= CUSTOM_FACE_MAX) {
+        memset(CUSTOM_FACES, 0, sizeof(CUSTOM_FACES));
+        CUSTOM_FACE_COUNT = v1.count;
+        for (int i = 0; i < CUSTOM_FACE_COUNT; i++) {
+            strlcpy(CUSTOM_FACES[i].name, v1.items[i].name, sizeof(CUSTOM_FACES[i].name));
+            CUSTOM_FACES[i].style = v1.items[i].style;
+            CUSTOM_FACES[i].accent = v1.items[i].accent;
+            CUSTOM_FACES[i].photo_idx = v1.items[i].photo_idx;
+            CUSTOM_FACES[i].show_date = v1.items[i].show_date;
+            CUSTOM_FACES[i].show_comps = v1.items[i].show_comps;
+            CUSTOM_FACES[i].bg_hex = v1.items[i].bg_hex;
+            CUSTOM_FACES[i].clock_scale = 100;
+            custom_face_sanitize(&CUSTOM_FACES[i]);
+        }
+        if (CFG.custom_face >= CUSTOM_FACE_COUNT) CFG.custom_face = 0;
+        return;
     }
-    if (CFG.custom_face >= CUSTOM_FACE_COUNT) CFG.custom_face = 0;
+    custom_faces_defaults();
 }
 
 void custom_faces_changed(void)
 {
     if (CUSTOM_FACE_COUNT < 1) custom_faces_defaults();
     if (CUSTOM_FACE_COUNT > CUSTOM_FACE_MAX) CUSTOM_FACE_COUNT = CUSTOM_FACE_MAX;
+    for (int i = 0; i < CUSTOM_FACE_COUNT; i++) custom_face_sanitize(&CUSTOM_FACES[i]);
     if (CFG.custom_face >= CUSTOM_FACE_COUNT) CFG.custom_face = 0;
-    custom_faces_blob_t b = {.count = (uint8_t)CUSTOM_FACE_COUNT};
+    custom_faces_blob_t b = {.version = 2, .count = (uint8_t)CUSTOM_FACE_COUNT};
     memcpy(b.items, CUSTOM_FACES, sizeof(b.items));
-    svc_kv_save("cfaces", &b, sizeof(b));
+    svc_kv_save("cfaces2", &b, sizeof(b));
     CUSTOM_FACES_GEN++;
     bus_emit(EVT_SETTINGS, NULL);
+}
+
+void custom_faces_preview(const custom_face_t *face)
+{
+    if (!face) return;
+    cf_preview_item = *face;
+    custom_face_sanitize(&cf_preview_item);
+    cf_preview_on = true;
+    CUSTOM_FACES_GEN++;
+    bus_emit(EVT_SETTINGS, NULL);
+}
+
+void custom_faces_preview_end(void)
+{
+    if (!cf_preview_on) return;
+    cf_preview_on = false;
+    CUSTOM_FACES_GEN++;
+    bus_emit(EVT_SETTINGS, NULL);
+}
+
+bool custom_face_is_previewing(void)
+{
+    return cf_preview_on;
+}
+
+const custom_face_t *custom_face_active(void)
+{
+    if (cf_preview_on) return &cf_preview_item;
+    int idx = (CFG.custom_face < CUSTOM_FACE_COUNT) ? CFG.custom_face : 0;
+    return &CUSTOM_FACES[idx];
 }
 
 /* ----------------------------------------------------- checklists & hooks */
@@ -396,6 +500,54 @@ void webhooks_changed(void)
     memcpy(b.items, WEBHOOKS, sizeof(b.items));
     svc_kv_save("hooks", &b, sizeof(b));
     bus_emit(EVT_WEBHOOK, NULL);
+}
+
+typedef struct {
+    uint8_t version;
+    uint8_t count;
+    radio_station_t items[RADIO_MAX];
+} radio_blob_t;
+
+radio_station_t RADIO_STATIONS[RADIO_MAX];
+int RADIO_COUNT;
+
+static void radio_defaults(void)
+{
+    static const radio_station_t defs[] = {
+        {"Groove Salad", "Ambient", "https://ice1.somafm.com/groovesalad-128-mp3"},
+        {"Drone Zone", "Space", "https://ice1.somafm.com/dronezone-128-mp3"},
+        {"DEF CON Radio", "Electronic", "https://ice1.somafm.com/defcon-128-mp3"},
+        {"Sonic Universe", "Nu Jazz", "https://ice1.somafm.com/sonicuniverse-128-mp3"},
+    };
+    memset(RADIO_STATIONS, 0, sizeof(RADIO_STATIONS));
+    RADIO_COUNT = (int)(sizeof(defs) / sizeof(defs[0]));
+    memcpy(RADIO_STATIONS, defs, sizeof(defs));
+}
+
+void radio_stations_load(void)
+{
+    radio_blob_t b;
+    if (!svc_kv_load("radio", &b, sizeof(b)) || b.version != 1 || b.count > RADIO_MAX) {
+        radio_defaults();
+        return;
+    }
+    RADIO_COUNT = b.count;
+    memcpy(RADIO_STATIONS, b.items, sizeof(RADIO_STATIONS));
+    for (int i = 0; i < RADIO_COUNT; i++) {
+        RADIO_STATIONS[i].name[sizeof(RADIO_STATIONS[i].name) - 1] = 0;
+        RADIO_STATIONS[i].genre[sizeof(RADIO_STATIONS[i].genre) - 1] = 0;
+        RADIO_STATIONS[i].url[sizeof(RADIO_STATIONS[i].url) - 1] = 0;
+    }
+}
+
+void radio_stations_changed(void)
+{
+    if (RADIO_COUNT < 0) RADIO_COUNT = 0;
+    if (RADIO_COUNT > RADIO_MAX) RADIO_COUNT = RADIO_MAX;
+    radio_blob_t b = {.version = 1, .count = (uint8_t)RADIO_COUNT};
+    memcpy(b.items, RADIO_STATIONS, sizeof(b.items));
+    svc_kv_save("radio", &b, sizeof(b));
+    bus_emit(EVT_RADIO, NULL);
 }
 
 /* -------------------------------------------------------------- formatting */

@@ -8,7 +8,9 @@ import android.util.Base64
 import androidx.core.content.edit
 import com.anari.orbit.link.CustomFaceItem
 import com.anari.orbit.link.NoteItem
+import com.anari.orbit.link.RadioStation
 import com.anari.orbit.link.WatchConfig
+import com.anari.orbit.link.WeatherCity
 import com.anari.orbit.link.WebhookItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +63,7 @@ data class WatchState(
     val notes: List<NoteItem> = emptyList(),
     val webhooks: List<WebhookItem> = emptyList(),
     val customFaces: List<CustomFaceItem> = emptyList(),
+    val radioStations: List<RadioStation> = emptyList(),
 )
 
 /** The one place the app's parts find each other. They all live in one process. */
@@ -190,6 +193,67 @@ class Settings(context: Context) {
         val arr = JSONArray(list.take(6).map { JSONObject().put("l", it.label).put("u", it.url).put("m", it.method) })
         prefs.edit { putString("hooks_json", arr.toString()) }
     }
+
+    fun loadCustomFaces(): List<CustomFaceItem> = runCatching {
+        val arr = JSONArray(prefs.getString("cfaces_json", "[]") ?: "[]")
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let(CustomFaceItem::fromWireJson)
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveCustomFaces(list: List<CustomFaceItem>) {
+        val arr = JSONArray(list.take(6).map { it.toWireJson() })
+        prefs.edit { putString("cfaces_json", arr.toString()) }
+    }
+
+    var customFacesDirty: Boolean
+        get() = prefs.getBoolean("cfaces_dirty", false)
+        set(value) = prefs.edit { putBoolean("cfaces_dirty", value) }
+
+    fun loadWeatherCities(): List<WeatherCity> = runCatching {
+        val arr = JSONArray(prefs.getString("wx_cities_json", "[]") ?: "[]")
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.opt("n")?.takeUnless { it === JSONObject.NULL }?.toString()?.trim().orEmpty()
+            val lat = o.optDouble("lat", Double.NaN)
+            val lon = o.optDouble("lon", Double.NaN)
+            if (name.isEmpty() || !lat.isFinite() || !lon.isFinite()) null
+            else WeatherCity(com.anari.orbit.link.Link.clipUtf8(name, 23), lat.coerceIn(-90.0, 90.0), lon.coerceIn(-180.0, 180.0))
+        }.take(2)
+    }.getOrDefault(emptyList())
+
+    fun saveWeatherCities(list: List<WeatherCity>) {
+        val clean = list.filter { it.name.isNotBlank() && it.lat.isFinite() && it.lon.isFinite() }.take(2)
+        val arr = JSONArray(
+            clean.map {
+                JSONObject()
+                    .put("n", com.anari.orbit.link.Link.clipUtf8(it.name.trim(), 23))
+                    .put("lat", it.lat.coerceIn(-90.0, 90.0))
+                    .put("lon", it.lon.coerceIn(-180.0, 180.0))
+            },
+        )
+        prefs.edit { putString("wx_cities_json", arr.toString()) }
+    }
+
+    fun loadRadioStations(): List<RadioStation> = runCatching {
+        val raw = prefs.getString("radio_json", null) ?: return RadioStation.DEFAULTS
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let(RadioStation::fromWireJson)
+        }.take(RadioStation.MAX)
+    }.onFailure { err ->
+        android.util.Log.w("OrbitSettings", "Failed to load saved radio stations: $err")
+    }.getOrDefault(RadioStation.DEFAULTS)
+
+    fun saveRadioStations(list: List<RadioStation>) {
+        val clean = list.filter { RadioStation.isValidUrl(it.url) }.take(RadioStation.MAX)
+        val arr = JSONArray(clean.map { it.toWireJson() })
+        prefs.edit { putString("radio_json", arr.toString()) }
+    }
+
+    var radioStationsDirty: Boolean
+        get() = prefs.getBoolean("radio_dirty", false)
+        set(value) = prefs.edit { putBoolean("radio_dirty", value) }
 
     companion object {
         private val seenLock = Any()

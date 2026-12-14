@@ -38,7 +38,7 @@ object Link {
 
     val CAPS = listOf(
         "art", "music2", "agent", "photos", "agenda", "place", "cfg", "act", "replies", "phone",
-        "busy", "day", "ota", "notes", "hooks", "cfaces",
+        "busy", "day", "ota", "notes", "hooks", "cfaces", "studio", "weather2", "radio",
     )
 
     /** One message to the watch, wrapped the way Gadgetbridge wraps it. */

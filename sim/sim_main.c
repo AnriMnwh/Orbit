@@ -737,6 +737,56 @@ static void scenarios(void)
     shot("x32c_moon_waning");
     extra_sim_moon(0);
     shell_home();
+
+    /* Phase 1: Custom Face Studio layered renderers (Comet, Neon, LCD + FX + curved rim). */
+    CUSTOM_FACE_COUNT = 3;
+    CUSTOM_FACES[0] = (custom_face_t){
+        .name = "Comet", .style = CF_STYLE_COMET, .accent = 0, .show_date = 1, .show_comps = 1,
+        .fx = CF_FX_STARS, .show_sec = 1, .rim_bind = CF_RIM_DATE, .clock_scale = 100, .bg_hex = 0x050812,
+    };
+    CUSTOM_FACES[1] = (custom_face_t){
+        .name = "Cyber Neon", .style = CF_STYLE_NEON, .accent = 1, .show_date = 1, .show_comps = 1,
+        .fx = CF_FX_GRID, .show_sec = 1, .rim_bind = CF_RIM_TEXT, .clock_scale = 100,
+        .bg_hex = 0x04070D, .accent_hex = 0x0100F0FFu, .rim_text = "ORBIT STUDIO",
+    };
+    CUSTOM_FACES[2] = (custom_face_t){
+        .name = "Retro LCD", .style = CF_STYLE_LCD, .accent = 4, .show_date = 1, .show_comps = 0,
+        .fx = CF_FX_HALO, .show_sec = 1, .rim_bind = CF_RIM_BATTERY, .clock_scale = 100, .bg_hex = 0x09120A,
+    };
+    for (int cf = 0; cf < 3; cf++) {
+        CFG.face = FACE_CUSTOM;
+        CFG.custom_face = (uint8_t)cf;
+        CUSTOM_FACES_GEN++;
+        settings_changed();
+        settle();
+        static const char *const cf_names[3] = {"x50_cf_comet", "x51_cf_neon", "x52_cf_lcd"};
+        shot(cf_names[cf]);
+    }
+    set_face(FACE_DIGITAL);
+    settle();
+
+    /* Phase 2: Rich Open-Meteo Weather (12h forecast sparkline, barometer, multi-city). */
+    open_app("weather");
+    shot("x53_weather_rich");
+    sim_swipe(233, 350, 233, 120, 140);
+    sim_run(250);
+    shot("x54_weather_scroll");
+    shell_home();
+    settle();
+
+    /* Phase 4: Internet Radio (station list, Now Playing bezel equalizer, error state). */
+    open_app("radio");
+    shot("x55_radio_list");
+    tap_text("Groove Salad");
+    sim_run(350);
+    shot("x56_radio_playing");
+    S.radio.status = RADIO_ERROR;
+    snprintf(S.radio.error, sizeof(S.radio.error), "Connect Wi-Fi first");
+    bus_emit(EVT_RADIO, NULL);
+    sim_run(200);
+    shot("x57_radio_error");
+    shell_home();
+    settle();
 }
 
 int main(int argc, char **argv)

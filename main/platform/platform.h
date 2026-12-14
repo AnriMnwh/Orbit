@@ -50,6 +50,11 @@ void audio_init(void);
 /* Plays signed 16-bit mono samples; returns early if audio_stop() is called. */
 void audio_play(const int16_t *pcm, size_t samples, int rate);
 void audio_stop(void);
+bool audio_stream_open(int rate);
+bool audio_stream_reopen(int rate);
+bool audio_stream_write(const int16_t *pcm, size_t frames, int channels);
+void audio_stream_volume(int percent);
+void audio_stream_close(void);
 bool audio_record_start(void);
 /* Stops and hands over the recording (16 kHz mono). Caller frees with free(). */
 int16_t *audio_record_stop(size_t *samples);
@@ -59,6 +64,7 @@ float audio_level(void); /* 0..1, current microphone or speaker loudness */
 enum {
     NET_NEED_SETUP = 1, NET_NEED_MANUAL = 2, NET_NEED_CAMERA = 4,
     NET_NEED_AGENT = 8, NET_NEED_TILES = 16, NET_NEED_NTP = 32,
+    NET_NEED_RADIO = 64,
 };
 void net_init(void);
 void net_acquire(uint8_t reason);
@@ -81,6 +87,8 @@ bool web_update_window_open(void);
 void web_update_window_touch(void);
 void web_update_window_clear(void);
 void web_ota_ui(bool active, uint8_t pct, bool ble, bool verifying);
+void platform_data_lock(void);
+void platform_data_unlock(void);
 
 /* --- ble*.c --- */
 void ble_init(void);

@@ -35,7 +35,9 @@ static esp_codec_dev_handle_t spk, mic;
 static SemaphoreHandle_t bus_lock;  /* one user of the audio bus at a time */
 static SemaphoreHandle_t rec_done;
 static QueueHandle_t sounds;
-static volatile bool stop_flag, recording;
+static volatile bool stop_flag, recording, streaming;
+static volatile int stream_vol = -1;
+static int stream_vol_applied = -1;
 static volatile float level;
 static int16_t bus_stereo[CHUNK * 2]; /* shared under bus_lock to save internal BSS */
 
@@ -44,7 +46,7 @@ float audio_level(void)
     return level;
 }
 
-static bool bus_open(int rate)
+static bool bus_open_vol(int rate, int vol)
 {
     if (!spk || !mic) return false;
     esp_codec_dev_sample_info_t fs = {.sample_rate = (uint32_t)rate, .channel = 2, .bits_per_sample = 16};
@@ -53,9 +55,16 @@ static bool bus_open(int rate)
         esp_codec_dev_close(spk);
         return false;
     }
-    esp_codec_dev_set_out_vol(spk, CFG.volume); /* Settings > Sound & alerts */
+    if (vol < 0) vol = 0;
+    if (vol > 100) vol = 100;
+    esp_codec_dev_set_out_vol(spk, vol); /* Settings > Sound & alerts */
     esp_codec_dev_set_in_gain(mic, 30.0f);
     return true;
+}
+
+static bool bus_open(int rate)
+{
+    return bus_open_vol(rate, CFG.volume);
 }
 
 static void bus_close(void)
@@ -86,10 +95,10 @@ void audio_stop(void)
 
 void audio_play(const int16_t *pcm, size_t samples, int rate)
 {
-    if (!bus_lock || recording) return;
+    if (!bus_lock || recording || streaming) return;
     uint32_t gen = stop_gen;
     xSemaphoreTake(bus_lock, portMAX_DELAY);
-    if (stop_gen != gen) {
+    if (stop_gen != gen || recording || streaming) {
         xSemaphoreGive(bus_lock);
         return;
     }
@@ -103,6 +112,81 @@ void audio_play(const int16_t *pcm, size_t samples, int rate)
         }
         bus_close();
     }
+    xSemaphoreGive(bus_lock);
+}
+
+bool audio_stream_open(int rate)
+{
+    if (!bus_lock || !spk || !mic || recording || rate < 8000 || rate > 48000) return false;
+    if (xSemaphoreTake(bus_lock, pdMS_TO_TICKS(1500)) != pdTRUE) return false;
+    if (recording) {
+        xSemaphoreGive(bus_lock);
+        return false;
+    }
+    stop_flag = false;
+    int vol = stream_vol >= 0 ? stream_vol : (int)CFG.volume;
+    if (vol < 0) vol = 0;
+    if (vol > 100) vol = 100;
+    if (!bus_open_vol(rate, vol)) {
+        xSemaphoreGive(bus_lock);
+        return false;
+    }
+    stream_vol_applied = vol;
+    if (stream_vol < 0) stream_vol = vol;
+    streaming = true;
+    return true;
+}
+
+bool audio_stream_reopen(int rate)
+{
+    if (!streaming || stop_flag || recording || rate < 8000 || rate > 48000) return false;
+    bus_close();
+    int vol = stream_vol >= 0 ? stream_vol : (int)CFG.volume;
+    if (vol < 0) vol = 0;
+    if (vol > 100) vol = 100;
+    if (!bus_open_vol(rate, vol)) {
+        streaming = false;
+        xSemaphoreGive(bus_lock);
+        return false;
+    }
+    stream_vol_applied = vol;
+    return true;
+}
+
+void audio_stream_volume(int percent)
+{
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    stream_vol = percent;
+}
+
+bool audio_stream_write(const int16_t *pcm, size_t frames, int channels)
+{
+    if (!streaming || stop_flag || recording || !pcm || (channels != 1 && channels != 2)) return false;
+    int want_vol = stream_vol;
+    if (want_vol >= 0 && want_vol != stream_vol_applied) {
+        esp_codec_dev_set_out_vol(spk, want_vol);
+        stream_vol_applied = want_vol;
+    }
+    for (size_t off = 0; off < frames; off += CHUNK) {
+        if (stop_flag || recording) return false;
+        size_t n = frames - off < CHUNK ? frames - off : CHUNK;
+        if (channels == 1) {
+            for (size_t i = 0; i < n; i++) bus_stereo[2 * i] = bus_stereo[2 * i + 1] = pcm[off + i];
+        } else {
+            memcpy(bus_stereo, pcm + off * 2, n * 4);
+        }
+        level = peak_of(bus_stereo, n * 2, 8);
+        if (esp_codec_dev_write(spk, bus_stereo, (int)(n * 4)) != ESP_CODEC_DEV_OK) return false;
+    }
+    return true;
+}
+
+void audio_stream_close(void)
+{
+    if (!streaming) return;
+    streaming = false;
+    bus_close();
     xSemaphoreGive(bus_lock);
 }
 
@@ -204,18 +288,23 @@ typedef struct {
 
 static void play_tones(const tone_t *t, int n)
 {
-    if (!bus_lock || recording) return;
+    if (!bus_lock || recording || streaming) return;
+    uint32_t gen = stop_gen;
     xSemaphoreTake(bus_lock, portMAX_DELAY);
+    if (recording || streaming || stop_gen != gen) {
+        xSemaphoreGive(bus_lock);
+        return;
+    }
     stop_flag = false;
     /* Open the codec and PA once for the whole tone sequence so multi-beep
      * alerts and alarms do not pop or clip between notes. */
     if (bus_open(REC_RATE)) {
-        for (int k = 0; k < n && !stop_flag; k++) {
+        for (int k = 0; k < n && !stop_flag && stop_gen == gen; k++) {
             size_t len = (size_t)REC_RATE * t[k].ms / 1000;
             if (len > REC_RATE / 4) len = REC_RATE / 4;
             /* Each chunk is computed straight into the shared stereo buffer, so no
              * tone-sized buffer sits in internal RAM. */
-            for (size_t off = 0; off < len && !stop_flag; off += CHUNK) {
+            for (size_t off = 0; off < len && !stop_flag && stop_gen == gen; off += CHUNK) {
                 size_t chunk = len - off < CHUNK ? len - off : CHUNK;
                 for (size_t j = 0; j < chunk; j++) {
                     size_t i = off + j;
@@ -236,13 +325,18 @@ static void play_tones(const tone_t *t, int n)
 
 static void play_shutter(bool film_advance)
 {
-    if (!bus_lock || recording) return;
+    if (!bus_lock || recording || streaming) return;
+    uint32_t gen = stop_gen;
     xSemaphoreTake(bus_lock, portMAX_DELAY);
+    if (recording || streaming || stop_gen != gen) {
+        xSemaphoreGive(bus_lock);
+        return;
+    }
     stop_flag = false;
     if (bus_open(REC_RATE)) {
         size_t total = (size_t)REC_RATE * (film_advance ? 210u : 75u) / 1000u;
         uint32_t rng = 0x5A3C9E1Du;
-        for (size_t off = 0; off < total && !stop_flag; off += CHUNK) {
+        for (size_t off = 0; off < total && !stop_flag && stop_gen == gen; off += CHUNK) {
             size_t chunk = total - off < CHUNK ? total - off : CHUNK;
             for (size_t j = 0; j < chunk; j++) {
                 size_t i = off + j;
@@ -534,7 +628,6 @@ static void memo_rec_task(void *arg)
     int16_t mono[CHUNK];
     size_t written = 0;
     if (f && bus_lock && xSemaphoreTake(bus_lock, pdMS_TO_TICKS(2000)) == pdTRUE) {
-        recording = true;
         if (bus_open(MEMO_RATE)) {
             uint16_t last_sec = 0;
             while (memo_rec_flag && written + CHUNK <= (size_t)MEMO_RATE * MEMO_MAX_SEC) {
@@ -551,9 +644,9 @@ static void memo_rec_task(void *arg)
             }
             bus_close();
         }
-        recording = false;
         xSemaphoreGive(bus_lock);
     }
+    recording = false;
     if (f) fclose(f);
     if (written < MEMO_RATE / 2) unlink(path);
     memo_rec_flag = false;
@@ -594,12 +687,14 @@ void svc_memo_record(bool on)
         return;
     }
     if (memo_rec_flag || recording || !mic || !bus_lock) return;
+    recording = true;
     audio_stop();
     memo_play_idx = -1;
     memo_rec_flag = true;
     memo_scan_publish(0);
     /* Internal RAM stack required because fwrite touches FATFS flash. */
     if (xTaskCreate(memo_rec_task, "memo-rec", 4096, NULL, 5, NULL) != pdPASS) {
+        recording = false;
         memo_rec_flag = false;
         memo_scan_publish(0);
     }
@@ -646,7 +741,7 @@ void svc_memo_delete(int index)
 
 void svc_sound(int id)
 {
-    if (sounds && !recording) xQueueSend(sounds, &id, 0);
+    if (sounds && !recording && !streaming) xQueueSend(sounds, &id, 0);
 }
 
 void audio_init(void)

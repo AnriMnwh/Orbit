@@ -1,4 +1,5 @@
 /* Stand-ins for the watch hardware, with believable sample data. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -439,6 +440,47 @@ void svc_webhook_fire(int index)
     bus_emit(EVT_WEBHOOK, NULL);
 }
 
+void svc_radio_play(int index)
+{
+    if (index < 0 || index >= RADIO_COUNT) return;
+    S.radio.status = RADIO_PLAYING;
+    S.radio.station_idx = index;
+    snprintf(S.radio.station, sizeof(S.radio.station), "%s", RADIO_STATIONS[index].name);
+    snprintf(S.radio.track, sizeof(S.radio.track), "Tycho - Awake");
+    S.radio.error[0] = 0;
+    bus_emit(EVT_RADIO, NULL);
+}
+
+void svc_radio_stop(void)
+{
+    S.radio.status = RADIO_OFF;
+    S.radio.track[0] = 0;
+    S.radio.error[0] = 0;
+    bus_emit(EVT_RADIO, NULL);
+}
+
+void svc_radio_volume(int percent)
+{
+    LV_UNUSED(percent);
+}
+
+void svc_radio_bands(uint8_t out[RADIO_BANDS])
+{
+    if (S.radio.status != RADIO_PLAYING) {
+        memset(out, 0, RADIO_BANDS);
+        return;
+    }
+    float t = (float)sim_now_ms * 0.004f;
+    for (int i = 0; i < RADIO_BANDS; i++) {
+        float w = 0.50f + 0.32f * sinf(t + (float)i * 0.65f) + 0.18f * cosf(t * 1.7f - (float)i * 0.9f);
+        float bass = 1.0f - (float)i * 0.025f;
+        int v = (int)(w * bass * 95.0f);
+        if (v < 8) v = 8;
+        if (v > 100) v = 100;
+        out[i] = (uint8_t)v;
+    }
+}
+
 /* --- Halation32 simulator stubs --- */
 void svc_halation_link(bool on)
 {
@@ -508,8 +550,24 @@ void sim_services_init(void)
     snprintf(S.wifi.ssid, sizeof(S.wifi.ssid), "Home");
     snprintf(S.wifi.ip, sizeof(S.wifi.ip), "192.168.1.42");
     S.steps = 3482;
-    S.weather = (weather_t){.valid = true, .temp_c = 18, .hi_c = 21, .lo_c = 12};
-    snprintf(S.weather.text, sizeof(S.weather.text), "Clear");
+    S.weather = (weather_t){
+        .valid = true, .city = "Sydney", .temp_c = 18, .hi_c = 22, .lo_c = 13,
+        .feels_c = 17, .humidity = 58, .wind_kmh = 14, .pressure_hpa = 1016, .pressure_trend = 1,
+        .code = 1, .hour_count = 12, .hour_start = 10,
+        .hour_temp = {18, 19, 20, 21, 22, 22, 21, 19, 18, 16, 15, 14},
+        .hour_pop = {0, 0, 10, 15, 25, 35, 20, 10, 0, 0, 5, 10},
+        .text = "Mostly clear",
+    };
+    S.weather_cities[0] = S.weather;
+    S.weather_cities[1] = (weather_t){
+        .valid = true, .city = "Tokyo, JP", .temp_c = 12, .hi_c = 15, .lo_c = 7,
+        .feels_c = 10, .humidity = 64, .wind_kmh = 18, .pressure_hpa = 1009, .pressure_trend = -1,
+        .code = 61, .hour_count = 12, .hour_start = 9,
+        .hour_temp = {12, 13, 14, 15, 14, 13, 12, 11, 10, 9, 8, 8},
+        .hour_pop = {40, 60, 70, 55, 30, 15, 10, 5, 0, 0, 0, 0},
+        .text = "Light rain",
+    };
+    S.weather_city_count = 2;
 
     S.media = (media_t){.valid = true, .playing = true, .position_s = 74, .duration_s = 221, .volume = 62};
     snprintf(S.media.title, sizeof(S.media.title), "Low Tide");

@@ -352,8 +352,169 @@ class MessagesTest {
         assertEquals("hooks", hooks.getString("t"))
         assertEquals("Lights", hooks.getJSONArray("list").getJSONObject(0).getString("l"))
 
-        val cf = Messages.customFaces(listOf(CustomFaceItem("Zune", style = 3, accent = 2, bgHex = "#000000")))
+        val cf = Messages.customFaces(List(6) { CustomFaceItem("LongFaceName$it", style = 8, accent = 2, bgHex = "#123456") })
         assertEquals("cfaces", cf.getString("t"))
+        assertEquals(6, cf.getJSONArray("list").length())
         assertEquals(3, cf.getJSONArray("list").getJSONObject(0).getInt("s"))
+        assertTrue(Link.line(cf).size <= Link.MAX_LINE)
+
+        val studioFace = CustomFaceItem(
+            name = "Cyber Neon",
+            style = 5,
+            accent = 0,
+            bgHex = "#06020a",
+            fx = 3,
+            showSec = true,
+            rimBind = 5,
+            rimText = "ORBIT STUDIO",
+            clockX = 12,
+            clockY = -18,
+            dateX = -4,
+            dateY = 20,
+            compY = 10,
+            clockScale = 115,
+            accentHex = "#00ff88",
+        )
+        val slotMsg = Messages.customFaceSlot(slot = 1, total = 3, face = studioFace, live = true, use = true)
+        assertEquals("cface", slotMsg.getString("t"))
+        assertEquals(1, slotMsg.getInt("i"))
+        assertEquals(3, slotMsg.getInt("tot"))
+        assertTrue(slotMsg.getBoolean("live"))
+        assertTrue(slotMsg.getBoolean("use"))
+        assertTrue(Link.line(slotMsg).size <= Link.MAX_LINE)
+
+        val roundTrip = CustomFaceItem.fromWireJson(slotMsg)
+        assertEquals("Cyber Neon", roundTrip.name)
+        assertEquals(5, roundTrip.style)
+        assertEquals(3, roundTrip.fx)
+        assertEquals("#00FF88", roundTrip.accentHex)
+        assertEquals("#06020A", roundTrip.bgHex)
+        assertEquals(12, roundTrip.clockX)
+        assertEquals(-18, roundTrip.clockY)
+        assertEquals(115, roundTrip.clockScale)
+        assertEquals("ORBIT STUDIO", roundTrip.rimText)
+
+        val withNull = CustomFaceItem.fromWireJson(JSONObject("""{"n":null,"rt":null,"ah":null}"""))
+        assertEquals("Custom", withNull.name)
+        assertEquals("", withNull.rimText)
+        assertEquals("", withNull.accentHex)
+    }
+
+    @Test
+    fun `weather2 parses 12-hour forecast, barometer trend and fits BLE line limit`() {
+        val rich = """
+            {"current":{"time":"2026-12-13T14:00","temperature_2m":18.4,"apparent_temperature":17.1,
+                        "relative_humidity_2m":62,"surface_pressure":1014.2,"wind_speed_10m":15.6,"weather_code":2},
+             "daily":{"temperature_2m_max":[22.0],"temperature_2m_min":[11.0]},
+             "hourly":{"time":[
+                "2026-12-13T13:00","2026-12-13T14:00","2026-12-13T15:00","2026-12-13T16:00",
+                "2026-12-13T17:00","2026-12-13T18:00","2026-12-13T19:00","2026-12-13T20:00",
+                "2026-12-13T21:00","2026-12-13T22:00","2026-12-13T23:00","2026-12-14T00:00",
+                "2026-12-14T01:00","2026-12-14T02:00"],
+                "temperature_2m":[17,18,19,20,21,20,19,18,17,16,15,14,13,12],
+                "precipitation_probability":[0,5,10,20,40,55,30,10,0,0,0,5,10,15],
+                "surface_pressure":[1014.0,1014.2,1015.0,1015.8,1016.5,1017.0,1017.2,1017.1,1017.0,1016.9,1016.8,1016.7,1016.6,1016.5]}}
+        """.trimIndent()
+        val rep = Weather.parse(rich, "Tokyo, JP")!!
+        assertEquals("Tokyo, JP", rep.city)
+        assertEquals(17.1, rep.feelsLike, 0.01)
+        assertEquals(62, rep.humidity)
+        assertEquals(16, rep.windKmh)
+        assertEquals(1014, rep.pressureHpa)
+        assertEquals(1, rep.pressureTrend)
+        assertEquals(14, rep.hourStart)
+        assertEquals(12, rep.hourTemps.size)
+        assertEquals(18, rep.hourTemps[0])
+        assertEquals(13, rep.hourTemps[11])
+
+        val msg = Messages.weather2(1, 2, rep)
+        assertEquals("weather2", msg.getString("t"))
+        assertEquals(1, msg.getInt("i"))
+        assertEquals(2, msg.getInt("tot"))
+        assertEquals(12, msg.getJSONArray("ht").length())
+        assertTrue(Link.line(msg).size <= Link.MAX_LINE)
+
+        // Null time, unknown code (-1 -> 255), unmatched hour prefix, multi-byte UTF-8 city clipping
+        val edge = """
+            {"current":{"time":null,"temperature_2m":10.0,"weather_code":-1},
+             "daily":{"temperature_2m_max":[12.0],"temperature_2m_min":[6.0]},
+             "hourly":{"time":["2026-12-13T00:00"],"temperature_2m":[10]}}
+        """.trimIndent()
+        val edgeRep = Weather.parse(edge, "東京渋谷区代々木神園町")!!
+        assertTrue(edgeRep.city.toByteArray(Charsets.UTF_8).size <= 23)
+        assertEquals(255, Messages.weather2(0, 1, edgeRep).getInt("code"))
+        assertEquals(0, Messages.weatherClear().getInt("tot"))
+    }
+
+    @Test
+    fun `start screen tiles match firmware defaults, deduplicate, clear, and preserve on partial cfg`() {
+        val def = WatchConfig()
+        assertEquals(listOf(1, 2, 3, 4, 5, 7), def.tiles)
+        assertFalse(def.tilesReported)
+        assertEquals(setOf(1, 3, 7), WatchConfig.WIDE_TILES)
+
+        val merged = def.merge(JSONObject("""{"tiles":[3,1,3,99,0,7,2,4,5,6]}"""))
+        assertEquals(listOf(3, 1, 7, 2, 4, 5), merged.tiles)
+        assertTrue(merged.tilesReported)
+
+        val partial = merged.merge(JSONObject("""{"dnd":true}"""))
+        assertEquals(listOf(3, 1, 7, 2, 4, 5), partial.tiles)
+        assertTrue(partial.tilesReported)
+
+        val cleared = partial.merge(JSONObject("""{"tiles":[]}"""))
+        assertEquals(emptyList<Int>(), cleared.tiles)
+
+        val wire = Messages.configure("tiles", listOf(1, 3, 7))
+        assertEquals("[1,3,7]", wire.getJSONObject("set").getJSONArray("tiles").toString())
+        val wireEmpty = Messages.configure("tiles", emptyList<Int>())
+        assertEquals("[]", wireEmpty.getJSONObject("set").getJSONArray("tiles").toString())
+    }
+
+    @Test
+    fun `radio station slots validate urls, clip utf8, and stay well under ble max line`() {
+        val longName = "東京クラシック音楽ラジオ放送局"
+        val longGenre = "シンセウェーブ音楽"
+        val st = RadioStation(longName, longGenre, "https://ice1.somafm.com/groovesalad-128-mp3")
+        val msg = Messages.radioSlot(0, 4, st, save = true)
+        assertEquals("radio", msg.getString("t"))
+        assertEquals(0, msg.getInt("i"))
+        assertEquals(4, msg.getInt("tot"))
+        assertTrue(msg.getBoolean("save"))
+        assertTrue(msg.getString("n").toByteArray(Charsets.UTF_8).size <= 23)
+        assertTrue(msg.getString("g").toByteArray(Charsets.UTF_8).size <= 15)
+        assertTrue(Link.line(msg).size <= Link.MAX_LINE)
+
+        val roundTrip = RadioStation.fromWireJson(msg)!!
+        assertEquals(st.url, roundTrip.url)
+
+        // Reject invalid schemes, whitespace, control characters, oversized URLs, and JSONObject.NULL
+        assertFalse(RadioStation.isValidUrl("ftp://example.com/stream.mp3"))
+        assertFalse(RadioStation.isValidUrl("https://example.com/my stream.mp3"))
+        assertFalse(RadioStation.isValidUrl("https://example.com/a\nb.mp3"))
+        assertFalse(RadioStation.isValidUrl("https://example.com/" + "a".repeat(120)))
+        assertTrue(RadioStation.isValidUrl("HTTPS://ice1.somafm.com/groovesalad-128-mp3"))
+        assertNull(RadioStation.fromWireJson(JSONObject().put("n", "Bad").put("u", JSONObject.NULL)))
+
+        // radioSlot must reject oversized/invalid URLs rather than silently truncating them
+        var threw = false
+        try {
+            Messages.radioSlot(0, 1, RadioStation("TooLong", "Pop", "https://example.com/" + "x".repeat(120)), true)
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+
+        // Radio Browser stream compatibility filters out HLS, playlists, and non-MP3/AAC codecs
+        assertTrue(RadioStation.isCompatibleStream("https://ice1.somafm.com/groovesalad-128-mp3", "MP3", 0))
+        assertTrue(RadioStation.isCompatibleStream("https://stream.example.com/live.aac", "AAC+", 0))
+        assertFalse(RadioStation.isCompatibleStream("https://stream.example.com/live.aac", "AAC", 1))
+        assertFalse(RadioStation.isCompatibleStream("https://stream.example.com/live.m3u8", "AAC", 0))
+        assertFalse(RadioStation.isCompatibleStream("https://stream.example.com/listen.pls?token=1", "MP3", 0))
+        assertFalse(RadioStation.isCompatibleStream("https://stream.example.com/live.ogg", "OGG", 0))
+        assertFalse(RadioStation.isCompatibleStream("https://stream.example.com/live", "", 0))
+
+        val clear = Messages.radioClear()
+        assertEquals("radio", clear.getString("t"))
+        assertEquals(0, clear.getInt("tot"))
     }
 }

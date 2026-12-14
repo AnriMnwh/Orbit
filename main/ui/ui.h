@@ -128,6 +128,7 @@ typedef struct app {
     const lv_image_dsc_t *icon;
     uint32_t color;
     void (*create)(lv_obj_t *screen);
+    void (*leave)(void);    /* optional: runs synchronously when leaving/replacing the app */
     bool (*back)(void);     /* optional: return true if the app handled Back itself */
     bool (*side_btn)(void); /* optional: return true if the app handled Side button short press */
     bool keep_awake;        /* display must not rest while this app is open */

@@ -32,10 +32,15 @@ fun WatchTab(watch: WatchState, access: Access, settings: Settings, request: (Ar
         } else {
             Note(if (watch.connected) "The watch's face and colour will appear here. $OLD_SOFTWARE" else "Connect the watch to choose and edit watch faces.")
         }
-        CustomFacesBuilder(watch)
+        CustomFacesBuilder(watch, settings)
     }
 
     if (config != null) {
+        if (config.tilesReported) {
+            Section("Start screen tiles")
+            Group { StartTilesSection(config) }
+        }
+
         Section("Settings")
         Group { WatchSettings(config) }
     }
@@ -45,6 +50,9 @@ fun WatchTab(watch: WatchState, access: Access, settings: Settings, request: (Ar
 
     Section("Smart home")
     Group { WebhooksSection(watch, settings) }
+
+    Section("Internet radio")
+    Group { RadioSection(watch, settings) }
 
     Section("From your phone")
     var weather by remember { mutableStateOf(settings.weatherOn) }
@@ -64,6 +72,7 @@ fun WatchTab(watch: WatchState, access: Access, settings: Settings, request: (Ar
             }
         }
         if (weather && !access.roughLocation) Note("Weather needs the Location permission below.")
+        WeatherCitiesSection(settings)
         SwitchLine("Calendar", "Keeps the watch's calendar in step with this phone's.", calendar) {
             calendar = it
             settings.calendarOn = it
@@ -106,9 +115,19 @@ fun WatchTab(watch: WatchState, access: Access, settings: Settings, request: (Ar
                 LinkService.stop(context)
                 forget(context)
                 settings.watchAddress = null
+                settings.customFacesDirty = false
+                settings.radioStationsDirty = false
                 // A different watch will not have these photos.
                 PhotoStore.get(context).markAllUnsent()
-                Hub.state.update { WatchState(steps = it.steps) }
+                Hub.state.update {
+                    WatchState(
+                        steps = it.steps,
+                        notes = it.notes,
+                        webhooks = it.webhooks,
+                        customFaces = it.customFaces,
+                        radioStations = it.radioStations,
+                    )
+                }
             },
         ) { Text("Forget this watch", color = MaterialTheme.colorScheme.error) }
     }

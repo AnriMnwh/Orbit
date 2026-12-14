@@ -298,8 +298,9 @@ the file name the watch gave it, which the phone uses later to delete it.
 ### Watch settings from the phone (`cfg`)
 
 ```
-watch: {"t":"cfg","brightness":70,"dnd":false,"h24":true,"raise":true,"sound":true,"aod":1,"timeout":12,"goal":8000,"face":0,"accent":0,"compL":0,"compR":1,"grid":false,"light":false,"flick":true,"night":true,"faces":[0,1,2,3,4,5],"styles":[0,0,0,0,0,0]}
+watch: {"t":"cfg","brightness":70,"dnd":false,"h24":true,"raise":true,"sound":true,"aod":1,"timeout":12,"goal":8000,"face":0,"accent":0,"compL":0,"compR":1,"grid":false,"light":false,"flick":true,"night":true,"faces":[0,1,2,3,4,5],"styles":[0,0,0,0,0,0],"tiles":[1,2,3,4,5,7]}
 phone: GB({"t":"cfg","set":{"brightness":40}})
+phone: GB({"t":"cfg","set":{"tiles":[1,3,7,2,4,5]}})
 ```
 
 The watch always sends all settings: after its hello, whenever one changes on
@@ -311,7 +312,7 @@ photos; `timeout` is seconds; `goal` is steps a day; `face` is 0 Digital,
 Weather, Day, Pet, Agenda, None); `faces` is the ordered list of visible face
 indices (0..5, unique, as in `face`); `styles` is the 0..2 style per face; `grid` toggles the
 3-column tile app launcher; `light` toggles the Watch Light theme (AoD remains black);
-`flick` enables wrist-flick gestures; `night` enables the Nightstand bedside clock when charging. Limits:
+`flick` enables wrist-flick gestures; `night` enables the Nightstand bedside clock when charging; `tiles` is the ordered list of Start Screen Live Tile IDs (`1` Music, `2` Activity, `3` Weather, `4` Timer, `5` Alarm, `6` Pet, `7` Agenda; up to 6 unique entries). Limits:
 brightness 5 to 100, timeout 5 to 120, goal 1000 to 60000.
 
 ### Step history (`act`)
@@ -415,6 +416,33 @@ watch: {"t":"shutter"}
 
 Emitted by the **Shutter** app (alongside a Bluetooth HID Volume Up press when in HID mode)
 so the companion app can trigger the phone's camera shutter key.
+
+### Orbit Face Studio (`studio`)
+
+```
+both:  {"t":"cface","i":0,"tot":3,"n":"Cyber Neon","s":5,"a":1,"ah":"#00F0FF","p":0,"d":true,"c":true,"b":"#04070D","fx":3,"sec":true,"rb":5,"rt":"ORBIT STUDIO","cx":0,"cy":0,"dx":0,"dy":0,"ky":0,"sc":100,"live":false,"use":true,"save":true}
+phone: GB({"t":"cface","cancel":true})
+```
+
+Per-slot layered custom watch face sync (each line well under `Link.MAX_LINE`). Supports 9 clock styles (`s` 0..8: Digital, Compact, Analog, Minimal, LCD, Neon, Flip, Dot, Comet), 5 backdrop FX (`fx` 0..4: None, Stars, Meteors, Grid, Halo), curved bezel rim text (`rb` 0..5 + `rt`), custom hex accent (`ah`), drag offsets (`cx`/`cy`/`dx`/`dy`/`ky`), scale (`sc` 70..120), and transient RAM-only live previews (`live: true`, restored via `cancel: true`). Persisted on the watch in NVS `"cfaces2"`.
+
+### Rich Open-Meteo Weather (`weather2`)
+
+```
+phone: GB({"t":"weather2","i":0,"tot":2,"city":"Sydney","txt":"Mostly clear","temp":18,"hi":22,"lo":13,"fl":17,"hum":58,"wnd":14,"prs":1016,"tr":1,"code":1,"h0":10,"ht":[18,19,20,21,22,22,21,19,18,16,15,14],"hp":[0,0,10,15,25,35,20,10,0,0,5,10]})
+phone: GB({"t":"weather2","tot":0})
+```
+
+Multi-city weather sync (up to 3 cities: slot 0 is current phone location, slots 1..2 are pinned extra cities). Includes feels-like (`fl`), humidity (`hum`), wind km/h (`wnd`), barometer hPa (`prs`), 3-hour pressure trend (`tr` -1/0/+1), WMO code (`code`), starting hour (`h0`), and 12-hour temperature (`ht`) + precipitation probability (`hp`) arrays. `tot: 0` clears weather on the watch.
+
+### Internet Radio Stations (`radio`)
+
+```
+both:  {"t":"radio","i":0,"tot":4,"n":"Groove Salad","g":"Ambient","u":"https://ice1.somafm.com/groovesalad-128-mp3","save":true}
+both:  {"t":"radio","tot":0}
+```
+
+Atomic per-slot sync for up to 12 direct HTTP/HTTPS MP3 or AAC Internet Radio stations (`n` ≤ 23 B, `g` ≤ 15 B, `u` ≤ 127 B without whitespace/control chars). Persisted on the watch in NVS `"radio"`. The watch streams directly over Wi-Fi with `Icy-MetaData: 1` now-playing extraction and a 32-ray circular bezel equalizer.
 
 ## Later
 

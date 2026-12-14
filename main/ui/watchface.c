@@ -141,7 +141,8 @@ static void comp_tapped(lv_event_t *e)
 }
 
 /* Crisp 0px Metro stat block: glyph + value + razor-thin 3px horizontal bar. */
-static void comp_build_color(face_t *f, int side, int kind, lv_align_t align, int x, int y, lv_color_t color)
+static void comp_build_styled(face_t *f, int side, int kind, lv_align_t align, int x, int y,
+                              lv_color_t color, lv_color_t text_col, lv_color_t track_col)
 {
     if (kind == COMP_NONE && !f->edit_comps) return;
     lv_obj_t *box = ui_box(f->root, 124, 52);
@@ -177,10 +178,15 @@ static void comp_build_color(face_t *f, int side, int kind, lv_align_t align, in
 
     f->comp_icon[side] = ui_icon(top, comp_icon_for(kind), color);
     lv_image_set_scale(f->comp_icon[side], 180);
-    f->comp_text[side] = ui_label(top, "", F24, C_TEXT);
+    f->comp_text[side] = ui_label(top, "", F24, text_col);
 
-    f->comp_bar[side] = ui_bar(box, 116, 3, C_SURF2, color);
+    f->comp_bar[side] = ui_bar(box, 116, 3, track_col, color);
     lv_obj_align(f->comp_bar[side], LV_ALIGN_BOTTOM_LEFT, 0, -4);
+}
+
+static void comp_build_color(face_t *f, int side, int kind, lv_align_t align, int x, int y, lv_color_t color)
+{
+    comp_build_styled(f, side, kind, align, x, y, color, C_TEXT, C_SURF2);
 }
 
 static void comp_build_at(face_t *f, int side, int kind, lv_align_t align, int x, int y)
@@ -317,7 +323,12 @@ static void stroke(lv_layer_t *layer, const lv_area_t *origin, float deg, float 
 }
 
 #define DIAL_CACHED 0x100u
+#define DIAL_CUSTOM_CF (1u << 5)
+#define DIAL_CUSTOM_LIGHT (1u << 6)
 #define DRAW_HANDS (1u << 30)
+
+static lv_color_t cf_accent_color(const custom_face_t *cf);
+static const custom_face_t *cf_active(void);
 
 static struct {
     lv_draw_buf_t *buf;
@@ -331,7 +342,8 @@ static uint32_t dial_key(bool ambient, uint8_t style, lv_color_t acc)
     return 1u | (ambient ? 2u : 0u) | ((uint32_t)(style & 3) << 2) | (th << 4) | ((uint32_t)lv_color_to_u16(acc) << 8);
 }
 
-static void draw_ticks(lv_layer_t *layer, int32_t x0, int32_t y0, bool ambient, uint8_t style, lv_color_t acc)
+static void draw_ticks_col(lv_layer_t *layer, int32_t x0, int32_t y0, bool ambient, uint8_t style,
+                           lv_color_t acc, lv_color_t fg, lv_color_t fnt)
 {
     init_tick_lut();
     int step = (ambient || style == 1) ? 5 : 1;
@@ -339,7 +351,6 @@ static void draw_ticks(lv_layer_t *layer, int32_t x0, int32_t y0, bool ambient, 
     lv_draw_line_dsc_init(&d);
     d.round_start = 0;
     d.round_end = 0;
-    lv_color_t fg = wf_fg(ambient), fnt = wf_fnt(ambient);
     for (int i = 0; i < 60; i += step) {
         bool major = i % 5 == 0;
         bool card = i % 15 == 0;
@@ -351,6 +362,11 @@ static void draw_ticks(lv_layer_t *layer, int32_t x0, int32_t y0, bool ambient, 
         d.p2.y = tick_lut.p2[i].y + y0;
         line_in_strip(layer, &d);
     }
+}
+
+static void draw_ticks(lv_layer_t *layer, int32_t x0, int32_t y0, bool ambient, uint8_t style, lv_color_t acc)
+{
+    draw_ticks_col(layer, x0, y0, ambient, style, acc, wf_fg(ambient), wf_fnt(ambient));
 }
 
 static const lv_draw_buf_t *dial_cached(bool ambient, uint8_t style, lv_color_t acc)
@@ -402,12 +418,16 @@ static void analog_draw(lv_event_t *e)
     bool ambient = (flags & 1) != 0;
     uint8_t style = (uint8_t)((flags >> 1) & 3);
     bool dark_bg = (flags & (1u << 4)) != 0;
+    bool custom_cf = (flags & DIAL_CUSTOM_CF) != 0;
+    bool light_bg = (flags & DIAL_CUSTOM_LIGHT) != 0;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
 
-    lv_color_t acc = ui_accent();
-    lv_color_t fg = dark_bg && !ambient ? lv_color_white() : wf_fg(ambient);
+    lv_color_t acc = custom_cf ? cf_accent_color(cf_active()) : ui_accent();
+    lv_color_t fg = ambient ? wf_fg(true) : (light_bg ? lv_color_black() : (dark_bg ? lv_color_white() : wf_fg(false)));
+    lv_color_t fnt = ambient ? wf_fnt(true) : (light_bg ? lv_color_hex(0x8A8A8A) : (dark_bg ? lv_color_hex(0x666666) : wf_fnt(false)));
+    lv_color_t bgc = ambient ? lv_color_black() : (light_bg ? lv_color_white() : (dark_bg ? lv_color_black() : C_BG));
 
     if (!(flags & DRAW_HANDS)) {
         const lv_draw_buf_t *ticks = (flags & DIAL_CACHED) ? dial_cached(ambient, style, acc) : NULL;
@@ -417,7 +437,7 @@ static void analog_draw(lv_event_t *e)
             img.src = ticks;
             lv_draw_image(layer, &img, &a);
         } else {
-            draw_ticks(layer, a.x1, a.y1, ambient, style, acc);
+            draw_ticks_col(layer, a.x1, a.y1, ambient, style, acc, fg, fnt);
         }
         return;
     }
@@ -438,7 +458,7 @@ static void analog_draw(lv_event_t *e)
     cap.bg_color = acc;
     lv_area_t c = {a.x1 + SCR_C - 7, a.y1 + SCR_C - 7, a.x1 + SCR_C + 7, a.y1 + SCR_C + 7};
     rect_in_strip(layer, &cap, &c);
-    cap.bg_color = C_BG;
+    cap.bg_color = bgc;
     lv_area_t c2 = {a.x1 + SCR_C - 2, a.y1 + SCR_C - 2, a.x1 + SCR_C + 2, a.y1 + SCR_C + 2};
     rect_in_strip(layer, &cap, &c2);
 }
@@ -520,12 +540,16 @@ static void face_time(face_t *f)
         ui_label_set(f->date, buf);
     }
     if (f->analog) lv_obj_invalidate(f->analog);
+    if (f->custom_clock) lv_obj_invalidate(f->custom_clock);
+    if (f->custom_fx) lv_obj_invalidate(f->custom_fx);
     if (f->charge_arc) {
         ui_arc_set(f->charge_arc, S.batt.percent < 0 ? 0 : S.batt.percent);
         snprintf(buf, sizeof(buf), LV_SYMBOL_CHARGE " %d%%", S.batt.percent < 0 ? 0 : S.batt.percent);
         ui_label_set(f->charge_text, buf);
     }
 }
+
+static void rim_refresh(face_t *f);
 
 static void face_refresh(face_t *f)
 {
@@ -534,6 +558,7 @@ static void face_refresh(face_t *f)
     comp_refresh(f, 1, CFG.comp_right);
     modular_refresh(f);
     status_refresh(f);
+    rim_refresh(f);
 }
 
 /* FACE_DIGITAL — Zune / Windows Phone 8-10 Lock Screen
@@ -702,10 +727,12 @@ static void minimal_dial_draw(lv_event_t *e)
     uintptr_t flags = (uintptr_t)lv_event_get_user_data(e);
     bool ambient = (flags & 1) != 0;
     bool dark_bg = (flags & (1u << 4)) != 0;
+    bool custom_cf = (flags & DIAL_CUSTOM_CF) != 0;
+    bool light_bg = (flags & DIAL_CUSTOM_LIGHT) != 0;
     uintptr_t accent = (flags >> 8) & 0xFF;
-    lv_color_t acc = accent ? ui_accent_at((int)accent - 1) : ui_accent();
-    lv_color_t fg = dark_bg && !ambient ? lv_color_white() : wf_fg(ambient);
-    lv_color_t fnt = dark_bg && !ambient ? lv_color_hex(0x666666) : wf_fnt(ambient);
+    lv_color_t acc = custom_cf ? cf_accent_color(cf_active()) : (accent ? ui_accent_at((int)accent - 1) : ui_accent());
+    lv_color_t fg = ambient ? wf_fg(true) : (light_bg ? lv_color_black() : (dark_bg ? lv_color_white() : wf_fg(false)));
+    lv_color_t fnt = ambient ? wf_fnt(true) : (light_bg ? lv_color_hex(0x8A8A8A) : (dark_bg ? lv_color_hex(0x666666) : wf_fnt(false)));
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
@@ -774,14 +801,518 @@ static void custom_cycle(lv_event_t *e)
     lv_async_call(custom_apply, NULL);
 }
 
-/* FACE_CUSTOM — Metro Custom Builder (all 4 custom styles in Selawik + sharp Metro rules) */
+static lv_color_t cf_accent_color(const custom_face_t *cf)
+{
+    if (cf->accent_hex & 0x01000000u) return lv_color_hex(cf->accent_hex & 0xFFFFFFu);
+    return ui_accent_at(cf->accent);
+}
+
+static const custom_face_t *cf_active(void)
+{
+    return custom_face_active();
+}
+
+static bool cf_is_dark_bg(const custom_face_t *cf)
+{
+    if (cf->photo_idx > 0 && svc_photo_count() > 0) return true;
+    lv_color_t bgc = lv_color_hex(cf->bg_hex);
+    lv_color_t on = ui_on_color(bgc);
+    return on.red == 255 && on.green == 255 && on.blue == 255;
+}
+
+/* ---- Curved bezel rim text (rotated per-glyph around top arc r=204px) ---- */
+
+static void rim_format(char *buf, size_t len, const custom_face_t *cf)
+{
+    buf[0] = 0;
+    switch (cf->rim_bind) {
+    case CF_RIM_DATE: {
+        static const char *const WD[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+        static const char *const MO[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                                         "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+        struct tm t;
+        svc_localtime(&t);
+        snprintf(buf, len, "%s  %s %d", WD[t.tm_wday % 7], MO[t.tm_mon % 12], t.tm_mday);
+        break;
+    }
+    case CF_RIM_BATTERY:
+        if (S.batt.percent < 0) strlcpy(buf, "BATTERY --%", len);
+        else snprintf(buf, len, "%s %d%%", S.batt.charging ? "CHARGING" : "BATTERY", S.batt.percent);
+        break;
+    case CF_RIM_STEPS:
+        snprintf(buf, len, "%u STEPS", (unsigned)S.steps);
+        break;
+    case CF_RIM_WEATHER:
+        if (S.weather.valid) snprintf(buf, len, "%d\xC2\xB0 %s", S.weather.temp_c, S.weather.text[0] ? S.weather.text : "CLEAR");
+        else strlcpy(buf, "NO FORECAST", len);
+        break;
+    case CF_RIM_TEXT:
+        strlcpy(buf, cf->rim_text, len);
+        break;
+    default:
+        break;
+    }
+}
+
+static void rim_refresh(face_t *f)
+{
+    if (!f->rim_box || f->face != FACE_CUSTOM) return;
+    const custom_face_t *cf = cf_active();
+    char txt[32];
+    rim_format(txt, sizeof(txt), cf);
+    if (strcmp(txt, f->rim_last) == 0) return;
+    strlcpy(f->rim_last, txt, sizeof(f->rim_last));
+    lv_obj_clean(f->rim_box);
+    if (!txt[0]) return;
+
+    /* Split into up to 24 UTF-8 glyph slices. */
+    char glyphs[24][5];
+    int n = 0;
+    const unsigned char *p = (const unsigned char *)txt;
+    while (*p && n < 24) {
+        int gl = 1;
+        if ((*p & 0xE0) == 0xC0 && p[1]) gl = 2;
+        else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) gl = 3;
+        else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) gl = 4;
+        memcpy(glyphs[n], p, (size_t)gl);
+        glyphs[n][gl] = 0;
+        p += gl;
+        n++;
+    }
+    if (n == 0) return;
+
+    lv_color_t col = f->ambient ? wf_dim(true) : cf_accent_color(cf);
+    float step = n > 16 ? 4.4f : 5.4f;
+    float start_deg = -90.0f - step * (float)(n - 1) * 0.5f;
+    const float R = 204.0f;
+    for (int i = 0; i < n; i++) {
+        if (glyphs[i][0] == ' ') continue;
+        float deg = start_deg + step * (float)i;
+        float rad = deg * 3.14159265f / 180.0f;
+        int x = (int)lroundf((float)SCR_C + R * cosf(rad)) - 9;
+        int y = (int)lroundf((float)SCR_C + R * sinf(rad)) - 9;
+        lv_obj_t *l = ui_label(f->rim_box, glyphs[i], F14, col);
+        lv_obj_set_size(l, 18, 18);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(l, x, y);
+        lv_obj_set_style_transform_pivot_x(l, 9, 0);
+        lv_obj_set_style_transform_pivot_y(l, 9, 0);
+        lv_obj_set_style_transform_rotation(l, (int32_t)lroundf((deg + 90.0f) * 10.0f), 0);
+    }
+}
+
+/* ---- Procedural Backdrop FX (Starfield, Meteors, Grid, Halo) ---- */
+
+static void custom_fx_draw(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    uintptr_t packed = (uintptr_t)lv_event_get_user_data(e);
+    uint8_t fx = (uint8_t)(packed & 0xFu);
+    bool ambient = (packed & 0x10u) != 0;
+    if (ambient || fx == CF_FX_NONE) return;
+
+    const custom_face_t *cf = cf_active();
+    lv_color_t acc = cf_accent_color(cf);
+    bool dark_bg = cf_is_dark_bg(cf);
+    lv_color_t star_ink = dark_bg ? lv_color_white() : lv_color_hex(0x333333);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+
+    if (fx == CF_FX_GRID) {
+        lv_draw_line_dsc_t d;
+        lv_draw_line_dsc_init(&d);
+        d.color = acc;
+        d.width = 1;
+        d.opa = LV_OPA_20;
+        for (int g = -192; g <= 192; g += 32) {
+            d.p1.x = a.x1 + SCR_C + g; d.p1.y = a.y1 + 20;
+            d.p2.x = a.x1 + SCR_C + g; d.p2.y = a.y1 + SCR - 20;
+            line_in_strip(layer, &d);
+            d.p1.x = a.x1 + 20;        d.p1.y = a.y1 + SCR_C + g;
+            d.p2.x = a.x1 + SCR - 20;  d.p2.y = a.y1 + SCR_C + g;
+            line_in_strip(layer, &d);
+        }
+        return;
+    }
+
+    if (fx == CF_FX_HALO) {
+        lv_draw_arc_dsc_t arc;
+        lv_draw_arc_dsc_init(&arc);
+        arc.color = acc;
+        arc.width = 2;
+        arc.opa = LV_OPA_50;
+        arc.center.x = a.x1 + SCR_C;
+        arc.center.y = a.y1 + SCR_C;
+        arc.radius = 222;
+        arc.start_angle = 0;
+        arc.end_angle = 360;
+        lv_draw_arc(layer, &arc);
+        for (int i = 0; i < 12; i++) {
+            stroke(layer, &a, i * 30.0f, 206, 218, i % 3 == 0 ? 3 : 1, i % 3 == 0 ? acc : C_FAINT);
+        }
+        return;
+    }
+
+    /* CF_FX_STARS / CF_FX_METEORS */
+    struct tm t;
+    svc_localtime(&t);
+    lv_draw_rect_dsc_t rd;
+    lv_draw_rect_dsc_init(&rd);
+    rd.radius = 0;
+    uint32_t seed = 0x13579BDFu;
+    for (int i = 0; i < 44; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        float ang = (float)(seed & 0x3FFu) * (6.2831853f / 1024.0f);
+        seed = seed * 1664525u + 1013904223u;
+        float rad = 28.0f + sqrtf((float)(seed & 0x3FFu) / 1024.0f) * 194.0f;
+        int sx = a.x1 + SCR_C + (int)lroundf(rad * cosf(ang));
+        int sy = a.y1 + SCR_C + (int)lroundf(rad * sinf(ang));
+        int sz = (i % 7 == 0) ? 3 : ((i % 3 == 0) ? 2 : 1);
+        int phase = (t.tm_sec + i * 3) % 7;
+        rd.bg_color = (i % 5 == 0) ? acc : star_ink;
+        rd.bg_opa = (lv_opa_t)(phase == 0 ? 230 : (phase <= 2 ? 150 : 75));
+        lv_area_t sa = {sx, sy, sx + sz - 1, sy + sz - 1};
+        rect_in_strip(layer, &rd, &sa);
+    }
+
+    if (fx == CF_FX_METEORS) {
+        int slot = t.tm_sec % 4;
+        if (slot < 2) {
+            int idx = (t.tm_sec / 4) % 5;
+            int mx = a.x1 + 110 + idx * 48 + slot * 34;
+            int my = a.y1 + 92 + (idx % 3) * 32 + slot * 16;
+            lv_draw_line_dsc_t md;
+            lv_draw_line_dsc_init(&md);
+            md.color = acc;
+            md.width = 2;
+            md.opa = slot == 0 ? LV_OPA_90 : LV_OPA_40;
+            md.round_start = 1;
+            md.round_end = 1;
+            md.p1.x = mx;      md.p1.y = my;
+            md.p2.x = mx - 46; md.p2.y = my - 22;
+            line_in_strip(layer, &md);
+            rd.bg_color = star_ink;
+            rd.bg_opa = slot == 0 ? LV_OPA_COVER : LV_OPA_60;
+            lv_area_t head = {mx - 1, my - 1, mx + 2, my + 2};
+            rect_in_strip(layer, &rd, &head);
+        }
+    }
+}
+
+/* ---- Vector Clock Renderers (LCD, Neon, Dot Matrix, Comet) ---- */
+
+/* Standard 7-segment bitmask: bit0=A(top),1=B(TR),2=C(BR),3=D(bot),4=E(BL),5=F(TL),6=G(mid) */
+static const uint8_t SEG7[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+
+/* Crisp 5x7 dot-matrix font (7 rows, MSB = left bit4..bit0) */
+static const uint8_t DOT5X7[10][7] = {
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, /* 0 */
+    {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, /* 1 */
+    {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F}, /* 2 */
+    {0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E}, /* 3 */
+    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, /* 4 */
+    {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}, /* 5 */
+    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, /* 6 */
+    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, /* 7 */
+    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, /* 8 */
+    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}, /* 9 */
+};
+
+static void draw_lcd_digit(lv_layer_t *layer, int x, int y, int w, int h, int th, int digit,
+                           lv_color_t on_col, lv_color_t off_col, lv_opa_t off_opa)
+{
+    uint8_t m = (digit >= 0 && digit <= 9) ? SEG7[digit] : 0;
+    int g = th / 2;
+    if (g < 2) g = 2;
+    int mid = y + h / 2 - th / 2;
+    lv_area_t segs[7] = {
+        {x + g,          y,                x + w - g,     y + th - 1},         /* A top */
+        {x + w - th + 1, y + g,            x + w,         mid + th / 2 - g},   /* B TR */
+        {x + w - th + 1, mid + th / 2 + g, x + w,         y + h - g},          /* C BR */
+        {x + g,          y + h - th + 1,   x + w - g,     y + h},              /* D bot */
+        {x,              mid + th / 2 + g, x + th - 1,    y + h - g},          /* E BL */
+        {x,              y + g,            x + th - 1,    mid + th / 2 - g},   /* F TL */
+        {x + g,          mid,              x + w - g,     mid + th - 1},       /* G mid */
+    };
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = 1;
+    for (int s = 0; s < 7; s++) {
+        bool lit = (m & (1u << s)) != 0;
+        if (!lit && off_opa == 0) continue;
+        d.bg_color = lit ? on_col : off_col;
+        d.bg_opa = lit ? LV_OPA_COVER : off_opa;
+        rect_in_strip(layer, &d, &segs[s]);
+    }
+}
+
+static void draw_neon_digit(lv_layer_t *layer, int x, int y, int w, int h, int digit,
+                            lv_color_t acc, bool ambient)
+{
+    uint8_t m = (digit >= 0 && digit <= 9) ? SEG7[digit] : 0;
+    int mid = y + h / 2;
+    int pad = 4;
+    struct { int x1, y1, x2, y2; } segs[7] = {
+        {x + pad, y,           x + w - pad, y},           /* A */
+        {x + w,   y + pad,     x + w,       mid - pad},   /* B */
+        {x + w,   mid + pad,   x + w,       y + h - pad}, /* C */
+        {x + pad, y + h,       x + w - pad, y + h},       /* D */
+        {x,       mid + pad,   x,           y + h - pad}, /* E */
+        {x,       y + pad,     x,           mid - pad},   /* F */
+        {x + pad, mid,         x + w - pad, mid},         /* G */
+    };
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.round_start = 1;
+    d.round_end = 1;
+
+    lv_color_t core = lv_color_mix(lv_color_white(), acc, 195);
+    int passes = ambient ? 1 : 3;
+    for (int p = 0; p < passes; p++) {
+        if (ambient) {
+            d.color = wf_dim(true);
+            d.width = 4;
+            d.opa = LV_OPA_COVER;
+        } else if (p == 0) {
+            d.color = acc;
+            d.width = 16;
+            d.opa = 42;
+        } else if (p == 1) {
+            d.color = acc;
+            d.width = 9;
+            d.opa = 115;
+        } else {
+            d.color = core;
+            d.width = 3;
+            d.opa = LV_OPA_COVER;
+        }
+        for (int s = 0; s < 7; s++) {
+            if (!(m & (1u << s))) continue;
+            d.p1.x = segs[s].x1; d.p1.y = segs[s].y1;
+            d.p2.x = segs[s].x2; d.p2.y = segs[s].y2;
+            line_in_strip(layer, &d);
+        }
+    }
+}
+
+static void draw_dot_digit(lv_layer_t *layer, int x, int y, int pitch, int dot_sz, int digit,
+                           lv_color_t on_col, lv_color_t off_col, lv_opa_t off_opa)
+{
+    if (digit < 0 || digit > 9) return;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = dot_sz / 2;
+    for (int r = 0; r < 7; r++) {
+        uint8_t row = DOT5X7[digit][r];
+        for (int c = 0; c < 5; c++) {
+            bool lit = (row & (1u << (4 - c))) != 0;
+            if (!lit && off_opa == 0) continue;
+            d.bg_color = lit ? on_col : off_col;
+            d.bg_opa = lit ? LV_OPA_COVER : off_opa;
+            int px = x + c * pitch;
+            int py = y + r * pitch;
+            lv_area_t da = {px, py, px + dot_sz - 1, py + dot_sz - 1};
+            rect_in_strip(layer, &d, &da);
+        }
+    }
+}
+
+static void custom_clock_draw(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    uintptr_t flags = (uintptr_t)lv_event_get_user_data(e);
+    bool ambient = (flags & 1u) != 0;
+    const custom_face_t *cf = cf_active();
+    lv_color_t acc = cf_accent_color(cf);
+    bool dark_bg = ambient || cf_is_dark_bg(cf);
+    lv_color_t fg = ambient ? wf_fg(true) : (dark_bg ? lv_color_white() : lv_color_black());
+    lv_color_t dot_off = dark_bg ? lv_color_hex(0x444444) : lv_color_hex(0xBBBBBB);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+
+    struct tm t;
+    svc_localtime(&t);
+    int h = t.tm_hour;
+    if (!CFG.clock_24h) h = h % 12 ? h % 12 : 12;
+    int d0 = (CFG.clock_24h || h >= 10) ? (h / 10) : -1;
+    int d1 = h % 10;
+    int d2 = t.tm_min / 10;
+    int d3 = t.tm_min % 10;
+
+    float sc = (cf->clock_scale >= 70 && cf->clock_scale <= 120) ? (float)cf->clock_scale / 100.0f : 1.0f;
+    int cx = a.x1 + SCR_C + cf->clock_x;
+    int cy = a.y1 + SCR_C + cf->clock_y;
+
+    if (cf->style == CF_STYLE_COMET) {
+        if (!ambient) {
+            /* Fading comet arc around bezel perimeter tracking seconds. */
+            float head_deg = (float)t.tm_sec * 6.0f;
+            const int segs = 26;
+            const float step_deg = 3.6f;
+            for (int i = segs; i >= 1; i--) {
+                float a0 = head_deg - (float)i * step_deg;
+                float a1 = a0 + step_deg + 0.5f;
+                lv_draw_line_dsc_t ld;
+                lv_draw_line_dsc_init(&ld);
+                ld.color = acc;
+                ld.width = 2 + (segs - i) * 5 / segs;
+                ld.opa = (lv_opa_t)(16 + (segs - i) * 220 / segs);
+                ld.round_start = 1;
+                ld.round_end = 1;
+                polar(a0, 214.0f, &ld.p1);
+                polar(a1, 214.0f, &ld.p2);
+                ld.p1.x += a.x1; ld.p1.y += a.y1;
+                ld.p2.x += a.x1; ld.p2.y += a.y1;
+                line_in_strip(layer, &ld);
+            }
+            lv_point_precise_t hp;
+            polar(head_deg, 214.0f, &hp);
+            lv_draw_rect_dsc_t hd;
+            lv_draw_rect_dsc_init(&hd);
+            hd.radius = LV_RADIUS_CIRCLE;
+            hd.bg_color = dark_bg ? lv_color_white() : acc;
+            hd.bg_opa = LV_OPA_COVER;
+            lv_area_t ha = {a.x1 + (int32_t)hp.x - 5, a.y1 + (int32_t)hp.y - 5,
+                            a.x1 + (int32_t)hp.x + 5, a.y1 + (int32_t)hp.y + 5};
+            rect_in_strip(layer, &hd, &ha);
+        }
+        return;
+    }
+
+    if (cf->style == CF_STYLE_LCD) {
+        int dw = (int)lroundf(52.0f * sc);
+        int dh = (int)lroundf(94.0f * sc);
+        int th = (int)lroundf(9.0f * sc);
+        if (th < 5) th = 5;
+        int gap = (int)lroundf(12.0f * sc);
+        int col_w = (int)lroundf(20.0f * sc);
+        int total_w = 4 * dw + 2 * gap + col_w;
+        int x0 = cx - total_w / 2;
+        int y0 = cy - dh / 2;
+        lv_color_t on = ambient ? wf_dim(true) : acc;
+        lv_opa_t ghost = ambient ? 0 : 28;
+        draw_lcd_digit(layer, x0, y0, dw, dh, th, d0, on, on, ghost);
+        draw_lcd_digit(layer, x0 + dw + gap, y0, dw, dh, th, d1, on, on, ghost);
+        /* Colon */
+        int col_x = x0 + 2 * dw + gap + (col_w - th) / 2;
+        if (ambient || (t.tm_sec & 1) == 0 || !cf->show_sec) {
+            lv_draw_rect_dsc_t cd;
+            lv_draw_rect_dsc_init(&cd);
+            cd.bg_color = on;
+            cd.bg_opa = LV_OPA_COVER;
+            lv_area_t c1 = {col_x, y0 + dh / 3 - th / 2, col_x + th - 1, y0 + dh / 3 + th / 2};
+            lv_area_t c2 = {col_x, y0 + 2 * dh / 3 - th / 2, col_x + th - 1, y0 + 2 * dh / 3 + th / 2};
+            rect_in_strip(layer, &cd, &c1);
+            rect_in_strip(layer, &cd, &c2);
+        }
+        int rx = x0 + 2 * dw + gap + col_w;
+        draw_lcd_digit(layer, rx, y0, dw, dh, th, d2, on, on, ghost);
+        draw_lcd_digit(layer, rx + dw + gap, y0, dw, dh, th, d3, on, on, ghost);
+
+        if (cf->show_sec && !ambient) {
+            int sw = (int)lroundf(18.0f * sc), sh = (int)lroundf(30.0f * sc), sth = 4;
+            int sx = cx - (2 * sw + 8) / 2;
+            int sy = y0 + dh + 16;
+            draw_lcd_digit(layer, sx, sy, sw, sh, sth, t.tm_sec / 10, fg, fg, 22);
+            draw_lcd_digit(layer, sx + sw + 8, sy, sw, sh, sth, t.tm_sec % 10, fg, fg, 22);
+        }
+        return;
+    }
+
+    if (cf->style == CF_STYLE_NEON) {
+        int dw = (int)lroundf(50.0f * sc);
+        int dh = (int)lroundf(94.0f * sc);
+        int gap = (int)lroundf(16.0f * sc);
+        int col_w = (int)lroundf(22.0f * sc);
+        int total_w = 4 * dw + 2 * gap + col_w;
+        int x0 = cx - total_w / 2;
+        int y0 = cy - dh / 2;
+        draw_neon_digit(layer, x0, y0, dw, dh, d0, acc, ambient);
+        draw_neon_digit(layer, x0 + dw + gap, y0, dw, dh, d1, acc, ambient);
+        int col_x = x0 + 2 * dw + gap + col_w / 2;
+        lv_draw_rect_dsc_t cd;
+        lv_draw_rect_dsc_init(&cd);
+        cd.radius = LV_RADIUS_CIRCLE;
+        cd.bg_color = ambient ? wf_dim(true) : lv_color_mix(lv_color_white(), acc, 195);
+        cd.bg_opa = (ambient || (t.tm_sec & 1) == 0 || !cf->show_sec) ? LV_OPA_COVER : LV_OPA_30;
+        lv_area_t c1 = {col_x - 3, y0 + dh / 3 - 3, col_x + 3, y0 + dh / 3 + 3};
+        lv_area_t c2 = {col_x - 3, y0 + 2 * dh / 3 - 3, col_x + 3, y0 + 2 * dh / 3 + 3};
+        rect_in_strip(layer, &cd, &c1);
+        rect_in_strip(layer, &cd, &c2);
+        int rx = x0 + 2 * dw + gap + col_w;
+        draw_neon_digit(layer, rx, y0, dw, dh, d2, acc, ambient);
+        draw_neon_digit(layer, rx + dw + gap, y0, dw, dh, d3, acc, ambient);
+        if (cf->show_sec && !ambient) {
+            int bw = total_w;
+            int fill = bw * t.tm_sec / 59;
+            lv_draw_line_dsc_t sd;
+            lv_draw_line_dsc_init(&sd);
+            sd.round_start = 1; sd.round_end = 1;
+            sd.color = acc; sd.width = 8; sd.opa = 50;
+            sd.p1.x = x0; sd.p1.y = y0 + dh + 22;
+            sd.p2.x = x0 + fill; sd.p2.y = y0 + dh + 22;
+            if (fill > 2) line_in_strip(layer, &sd);
+            sd.color = lv_color_mix(lv_color_white(), acc, 180); sd.width = 3; sd.opa = LV_OPA_COVER;
+            if (fill > 2) line_in_strip(layer, &sd);
+        }
+        return;
+    }
+
+    if (cf->style == CF_STYLE_DOT) {
+        int pitch = (int)lroundf(10.0f * sc);
+        if (pitch < 6) pitch = 6;
+        int dsz = pitch - 2;
+        int dw = 5 * pitch;
+        int dh = 7 * pitch;
+        int gap = pitch;
+        int col_w = 2 * pitch;
+        int total_w = 4 * dw + 2 * gap + col_w;
+        int x0 = cx - total_w / 2;
+        int y0 = cy - dh / 2;
+        lv_color_t h_col = ambient ? wf_dim(true) : acc;
+        lv_color_t m_col = ambient ? wf_dim(true) : fg;
+        lv_opa_t off_opa = ambient ? 0 : 42;
+        draw_dot_digit(layer, x0, y0, pitch, dsz, d0, h_col, dot_off, off_opa);
+        draw_dot_digit(layer, x0 + dw + gap, y0, pitch, dsz, d1, h_col, dot_off, off_opa);
+        int col_x = x0 + 2 * dw + gap + (col_w - dsz) / 2;
+        lv_draw_rect_dsc_t cd;
+        lv_draw_rect_dsc_init(&cd);
+        cd.radius = dsz / 2;
+        cd.bg_color = h_col;
+        cd.bg_opa = (ambient || (t.tm_sec & 1) == 0 || !cf->show_sec) ? LV_OPA_COVER : LV_OPA_30;
+        lv_area_t c1 = {col_x, y0 + 2 * pitch, col_x + dsz - 1, y0 + 2 * pitch + dsz - 1};
+        lv_area_t c2 = {col_x, y0 + 4 * pitch, col_x + dsz - 1, y0 + 4 * pitch + dsz - 1};
+        rect_in_strip(layer, &cd, &c1);
+        rect_in_strip(layer, &cd, &c2);
+        int rx = x0 + 2 * dw + gap + col_w;
+        draw_dot_digit(layer, rx, y0, pitch, dsz, d2, m_col, dot_off, off_opa);
+        draw_dot_digit(layer, rx + dw + gap, y0, pitch, dsz, d3, m_col, dot_off, off_opa);
+        if (cf->show_sec && !ambient) {
+            /* 15-dot horizontal second pulse strip */
+            int lit_dots = (t.tm_sec + 3) / 4;
+            int sp = 12, sx0 = cx - (15 * sp) / 2, sy0 = y0 + dh + 18;
+            for (int k = 0; k < 15; k++) {
+                cd.bg_color = k < lit_dots ? acc : dot_off;
+                cd.bg_opa = k < lit_dots ? LV_OPA_COVER : 50;
+                lv_area_t ka = {sx0 + k * sp, sy0, sx0 + k * sp + 6, sy0 + 6};
+                rect_in_strip(layer, &cd, &ka);
+            }
+        }
+    }
+}
+
+/* FACE_CUSTOM — Orbit Face Studio (9 styles, backdrop FX, curved rim, free drag offsets) */
 static void build_custom(face_t *f)
 {
-    const custom_face_t *cf = &CUSTOM_FACES[CFG.custom_face < CUSTOM_FACE_COUNT ? CFG.custom_face : 0];
-    lv_color_t acc = ui_accent_at(cf->accent);
+    const custom_face_t *cf = cf_active();
+    lv_color_t acc = cf_accent_color(cf);
+    bool custom_dark = true;
+    lv_color_t bgc = lv_color_black();
     lv_color_t fg = wf_fg(f->ambient), dim = wf_dim(f->ambient);
+    lv_color_t surf = lv_color_hex(0x1A1A1A), track = lv_color_hex(0x2B2B2B), line_col = lv_color_hex(0x3D3D3D);
 
-    bool custom_dark = false;
     if (!f->ambient) {
         if (cf->photo_idx > 0 && svc_photo_count() > 0) {
             const lv_image_dsc_t *img = svc_photo((cf->photo_idx - 1) % svc_photo_count());
@@ -796,76 +1327,168 @@ static void build_custom(face_t *f)
                 fg = lv_color_white(), dim = lv_color_hex(0xD0D0D0);
                 custom_dark = true;
             }
-        } else if (cf->bg_hex != 0) {
+        } else {
             lv_obj_t *bg = ui_box(f->root, SCR, SCR);
             lv_obj_remove_flag(bg, LV_OBJ_FLAG_CLICKABLE);
-            lv_color_t bgc = lv_color_hex(cf->bg_hex);
+            bgc = lv_color_hex(cf->bg_hex);
             lv_obj_set_style_bg_color(bg, bgc, 0);
             lv_obj_set_style_bg_opa(bg, LV_OPA_COVER, 0);
             fg = ui_on_color(bgc);
             dim = lv_color_mix(fg, bgc, 160);
             custom_dark = (fg.red == 255 && fg.green == 255 && fg.blue == 255);
+            if (!custom_dark) {
+                surf = lv_color_hex(0xE8E8E8);
+                track = lv_color_hex(0xD0D0D0);
+                line_col = lv_color_hex(0xBDBDBD);
+            }
         }
     }
 
+    if (cf->fx != CF_FX_NONE && !f->ambient) {
+        f->custom_fx = ui_box(f->root, SCR, SCR);
+        lv_obj_remove_flag(f->custom_fx, LV_OBJ_FLAG_CLICKABLE);
+        uintptr_t p = (uintptr_t)(cf->fx & 0xFu) | (f->ambient ? 0x10u : 0u);
+        lv_obj_add_event_cb(f->custom_fx, custom_fx_draw, LV_EVENT_DRAW_MAIN, (void *)p);
+        if (cf->fx == CF_FX_STARS || cf->fx == CF_FX_METEORS) f->custom_sec_tick = true;
+    }
+
+    if (cf->rim_bind != CF_RIM_NONE) {
+        f->rim_box = ui_box(f->root, SCR, SCR);
+        lv_obj_remove_flag(f->rim_box, LV_OBJ_FLAG_CLICKABLE);
+        f->rim_last[0] = 0;
+    }
+
+    /* Tap-to-cycle hitbox placed UNDER complications/status and bubbles long-press to face picker. */
+    if (!f->ambient && !wf_previewing && !custom_face_is_previewing() && CUSTOM_FACE_COUNT > 1) {
+        lv_obj_t *tap = ui_box(f->root, 200, 120);
+        lv_obj_center(tap);
+        lv_obj_add_flag(tap, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_add_event_cb(tap, custom_cycle, LV_EVENT_SHORT_CLICKED, NULL);
+    }
+
+    int cx = cf->clock_x, cy = cf->clock_y;
+    int dx = cf->date_x, dy = cf->date_y;
+    int ky = cf->comp_y;
+    uintptr_t dial_pol = (uintptr_t)(f->ambient ? 1u : 0u) | DIAL_CUSTOM_CF |
+                         (custom_dark ? (1u << 4) : DIAL_CUSTOM_LIGHT);
+
     if (cf->style == CF_STYLE_ANALOG) {
-        uintptr_t flags = (uintptr_t)(f->ambient ? 1 : 0) | (custom_dark ? (1u << 4) : 0u);
         f->analog = ui_box(f->root, SCR, SCR);
         lv_obj_remove_flag(f->analog, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(f->analog, analog_draw, LV_EVENT_DRAW_MAIN, (void *)flags);
+        lv_obj_add_event_cb(f->analog, analog_draw, LV_EVENT_DRAW_MAIN, (void *)dial_pol);
         if (cf->show_date) {
             f->date = ui_label(f->root, "", F16, dim);
-            lv_obj_align(f->date, LV_ALIGN_CENTER, 0, 108);
+            lv_obj_align(f->date, LV_ALIGN_CENTER, dx, 108 + dy);
         }
     } else if (cf->style == CF_STYLE_MINIMAL) {
-        uintptr_t flags = (uintptr_t)(f->ambient ? 1 : 0) | (custom_dark ? (1u << 4) : 0u) | ((uintptr_t)(cf->accent + 1) << 8);
         f->analog = ui_box(f->root, SCR, SCR);
         lv_obj_remove_flag(f->analog, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(f->analog, minimal_dial_draw, LV_EVENT_DRAW_MAIN, (void *)flags);
+        lv_obj_add_event_cb(f->analog, minimal_dial_draw, LV_EVENT_DRAW_MAIN, (void *)dial_pol);
         if (cf->show_date && !f->ambient) {
             f->date = ui_label(f->root, "", F16, fg);
-            lv_obj_set_style_bg_color(f->date, custom_dark ? lv_color_hex(0x222222) : C_SURF, 0);
+            lv_obj_set_style_bg_color(f->date, surf, 0);
             lv_obj_set_style_bg_opa(f->date, LV_OPA_COVER, 0);
             lv_obj_set_style_pad_hor(f->date, 10, 0);
             lv_obj_set_style_pad_ver(f->date, 4, 0);
-            lv_obj_align(f->date, LV_ALIGN_CENTER, 0, 92);
+            lv_obj_align(f->date, LV_ALIGN_CENTER, dx, 92 + dy);
+        }
+    } else if (cf->style == CF_STYLE_LCD || cf->style == CF_STYLE_NEON || cf->style == CF_STYLE_DOT) {
+        f->custom_clock = ui_box(f->root, SCR, SCR);
+        lv_obj_remove_flag(f->custom_clock, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(f->custom_clock, custom_clock_draw, LV_EVENT_DRAW_MAIN, (void *)(uintptr_t)(f->ambient ? 1 : 0));
+        if (cf->show_sec && !f->ambient) f->custom_sec_tick = true;
+        if (cf->show_date) {
+            f->date = ui_label(f->root, "", F20, f->ambient ? dim : acc);
+            lv_obj_align(f->date, LV_ALIGN_CENTER, dx, -92 + dy);
+        }
+        if (cf->show_comps && !f->ambient) {
+            comp_build_styled(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -78, 104 + ky, acc, fg, track);
+            comp_build_styled(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 78, 104 + ky, fg, fg, track);
+        }
+    } else if (cf->style == CF_STYLE_COMET) {
+        f->custom_clock = ui_box(f->root, SCR, SCR);
+        lv_obj_remove_flag(f->custom_clock, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(f->custom_clock, custom_clock_draw, LV_EVENT_DRAW_MAIN, (void *)(uintptr_t)(f->ambient ? 1 : 0));
+        if (!f->ambient) f->custom_sec_tick = true;
+        if (cf->show_date) {
+            f->date = ui_label(f->root, "", F20, f->ambient ? dim : acc);
+            lv_obj_align(f->date, LV_ALIGN_CENTER, dx, -88 + dy);
+        }
+        f->time = ui_label(f->root, "", f->ambient ? &font_num_mid : &font_num_big, fg);
+        lv_obj_align(f->time, LV_ALIGN_CENTER, cx, cy - 8);
+        if (cf->show_comps && !f->ambient) {
+            comp_build_styled(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -78, 92 + ky, acc, fg, track);
+            comp_build_styled(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 78, 92 + ky, fg, fg, track);
+        }
+    } else if (cf->style == CF_STYLE_FLIP) {
+        if (cf->show_date) {
+            f->date = ui_label(f->root, "", F20, f->ambient ? dim : acc);
+            lv_obj_align(f->date, LV_ALIGN_CENTER, dx, -104 + dy);
+        }
+        lv_obj_t *row = ui_box(f->root, 260, 126);
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(row, LV_ALIGN_CENTER, cx, cy);
+        lv_color_t card_bg = f->ambient ? lv_color_black() : surf;
+        lv_color_t card_bd = f->ambient ? wf_fnt(true) : line_col;
+        for (int s = 0; s < 2; s++) {
+            lv_obj_t *flap = ui_box(row, 124, 126);
+            lv_obj_remove_flag(flap, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_pos(flap, s * 136, 0);
+            lv_obj_set_style_bg_color(flap, card_bg, 0);
+            lv_obj_set_style_bg_opa(flap, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(flap, 2, 0);
+            lv_obj_set_style_border_color(flap, card_bd, 0);
+            lv_obj_set_style_border_opa(flap, LV_OPA_COVER, 0);
+            if (!f->ambient) {
+                lv_obj_t *top_bar = ui_box(flap, 120, 3);
+                lv_obj_set_style_bg_color(top_bar, acc, 0);
+                lv_obj_set_style_bg_opa(top_bar, LV_OPA_COVER, 0);
+                lv_obj_align(top_bar, LV_ALIGN_TOP_MID, 0, 0);
+            }
+            lv_obj_t *lbl = ui_label(flap, "00", &font_num_big, s == 0 ? (f->ambient ? dim : fg) : (f->ambient ? dim : acc));
+            lv_obj_center(lbl);
+            if (s == 0) f->hours = lbl;
+            else f->minutes = lbl;
+            lv_obj_t *hinge = ui_box(flap, 124, 3);
+            lv_obj_remove_flag(hinge, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(hinge, f->ambient ? lv_color_black() : bgc, 0);
+            lv_obj_set_style_bg_opa(hinge, LV_OPA_COVER, 0);
+            lv_obj_center(hinge);
+        }
+        if (cf->show_comps && !f->ambient) {
+            comp_build_styled(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -78, 102 + ky, acc, fg, track);
+            comp_build_styled(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 78, 102 + ky, fg, fg, track);
         }
     } else if (cf->style == CF_STYLE_COMPACT) {
         if (cf->show_date) {
             f->date = ui_label(f->root, "", F20, f->ambient ? dim : acc);
-            lv_obj_align(f->date, LV_ALIGN_TOP_MID, 0, 62);
+            lv_obj_align(f->date, LV_ALIGN_TOP_MID, dx, 62 + dy);
         }
         f->time = ui_label(f->root, "", f->ambient ? &font_num_mid : &font_num_big, fg);
-        lv_obj_align(f->time, LV_ALIGN_CENTER, 0, cf->show_comps && !f->ambient ? -34 : 0);
+        lv_obj_align(f->time, LV_ALIGN_CENTER, cx, (cf->show_comps && !f->ambient ? -34 : 0) + cy);
         if (cf->show_comps && !f->ambient) {
-            comp_build_color(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -76, 78, acc);
-            comp_build_color(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 76, 78, fg);
+            comp_build_styled(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -76, 78 + ky, acc, fg, track);
+            comp_build_styled(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 76, 78 + ky, fg, fg, track);
         }
     } else {
         if (cf->show_date) {
             f->date = ui_label(f->root, "", F16, dim);
-            lv_obj_align(f->date, LV_ALIGN_TOP_MID, 0, 44);
+            lv_obj_align(f->date, LV_ALIGN_TOP_MID, dx, 44 + dy);
         }
         f->hours = ui_label(f->root, "", f->ambient ? &font_num_hero_light : &font_num_hero_bold,
                             f->ambient ? lv_color_mix(acc, lv_color_black(), 170) : acc);
-        lv_obj_align(f->hours, LV_ALIGN_CENTER, 0, -64);
+        lv_obj_align(f->hours, LV_ALIGN_CENTER, cx, -64 + cy);
         f->minutes = ui_label(f->root, "", &font_num_hero_light, fg);
-        lv_obj_align(f->minutes, LV_ALIGN_CENTER, 0, 54);
+        lv_obj_align(f->minutes, LV_ALIGN_CENTER, cx, 54 + cy);
         if (cf->show_comps && !f->ambient) {
-            comp_build_color(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -84, 118, acc);
-            comp_build_color(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 84, 118, fg);
+            comp_build_styled(f, 0, CFG.comp_left, LV_ALIGN_CENTER, -84, 118 + ky, acc, fg, track);
+            comp_build_styled(f, 1, CFG.comp_right, LV_ALIGN_CENTER, 84, 118 + ky, fg, fg, track);
         }
     }
 
     if (f->ambient || wf_previewing) return;
     f->status = status_row(f->root);
     lv_obj_align(f->status, LV_ALIGN_BOTTOM_MID, 0, -34);
-    if (CUSTOM_FACE_COUNT > 1) {
-        lv_obj_t *tap = ui_box(f->root, 200, 120);
-        lv_obj_center(tap);
-        lv_obj_add_flag(tap, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(tap, custom_cycle, LV_EVENT_SHORT_CLICKED, NULL);
-    }
 }
 
 void wf_build_opts(face_t *f, lv_obj_t *root, uint8_t face, uint8_t style, bool ambient, bool edit_comps)
@@ -910,12 +1533,13 @@ void wf_build(face_t *f, lv_obj_t *root, uint8_t face, bool ambient)
 
 static void live_build(void)
 {
+    uint8_t active_face = custom_face_is_previewing() ? FACE_CUSTOM : CFG.face;
     built_accent = CFG.accent, built_24h = CFG.clock_24h, built_custom = CFG.custom_face;
     built_theme = CFG.theme_light;
     built_custom_gen = CUSTOM_FACES_GEN;
     built_comp[0] = CFG.comp_left, built_comp[1] = CFG.comp_right;
-    built_style = CFG.face < FACE_COUNT ? CFG.face_style[CFG.face] : 0;
-    wf_build(&live, live.root, CFG.face, false);
+    built_style = active_face < FACE_COUNT ? CFG.face_style[active_face] : 0;
+    wf_build(&live, live.root, active_face, false);
 }
 
 static void pick_face(lv_event_t *e)
@@ -930,11 +1554,12 @@ static void on_event(evt_t e, void *data, void *user)
     LV_UNUSED(user);
     switch (e) {
     case EVT_SETTINGS: {
-        uint8_t cur_style = CFG.face < FACE_COUNT ? CFG.face_style[CFG.face] : 0;
-        if (CFG.face != live.face || CFG.accent != built_accent || CFG.clock_24h != built_24h ||
+        uint8_t active_face = custom_face_is_previewing() ? FACE_CUSTOM : CFG.face;
+        uint8_t cur_style = active_face < FACE_COUNT ? CFG.face_style[active_face] : 0;
+        if (active_face != live.face || CFG.accent != built_accent || CFG.clock_24h != built_24h ||
             CFG.theme_light != built_theme || CFG.comp_left != built_comp[0] || CFG.comp_right != built_comp[1] ||
             cur_style != built_style || CFG.custom_face != built_custom ||
-            (CFG.face == FACE_CUSTOM && built_custom_gen != CUSTOM_FACES_GEN)) {
+            (active_face == FACE_CUSTOM && built_custom_gen != CUSTOM_FACES_GEN)) {
             live_build();
         } else {
             status_refresh(&live);
@@ -951,6 +1576,10 @@ static void on_event(evt_t e, void *data, void *user)
             int margin = SCR_C - 195;
             hands.x1 += margin, hands.y1 += margin, hands.x2 -= margin, hands.y2 -= margin;
             lv_obj_invalidate_area(live.analog, &hands);
+        }
+        if (live.custom_sec_tick) {
+            if (live.custom_clock) lv_obj_invalidate(live.custom_clock);
+            if (live.custom_fx) lv_obj_invalidate(live.custom_fx);
         }
         ongoing_t o;
         bool has = shell_ongoing(&o);
@@ -1095,6 +1724,7 @@ void aod_tick(lv_obj_t *aod)
         wf_build(&a->face, a->face.root, FACE_PHOTO, true);
     } else {
         face_time(&a->face);
+        rim_refresh(&a->face);
     }
     aod_shift(a);
 }

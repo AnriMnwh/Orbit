@@ -21,6 +21,7 @@ import com.anari.orbit.link.Weather
 import com.anari.orbit.link.WatchLink
 import com.anari.orbit.link.WeatherReport
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
@@ -59,6 +60,8 @@ class DailyRelay(
     private var watchingCalendar = false
     private var sentBattery = -100
     private var sentCharging = false
+    private var weatherJob: Job? = null
+    private var weatherGen = 0L
 
     private val hourly = Runnable { refresh() }
     private val calendarSettled = Runnable { sendAgenda() }
@@ -88,6 +91,9 @@ class DailyRelay(
     fun stop() {
         handler.removeCallbacks(hourly)
         handler.removeCallbacks(calendarSettled)
+        weatherJob?.cancel()
+        weatherJob = null
+        weatherGen++
         if (watching) {
             watching = false
             context.unregisterReceiver(batteryChanged)
@@ -122,22 +128,50 @@ class DailyRelay(
     // --------------------------------------------------------------- weather
 
     private fun sendWeatherAndPlace() {
-        if (!settings.weatherOn) {
+        weatherJob?.cancel()
+        weatherJob = null
+        val gen = ++weatherGen
+        val pinned = settings.loadWeatherCities()
+        if (!settings.weatherOn && pinned.isEmpty()) {
+            if (link.up && "weather2" in caps) link.send(Messages.weatherClear())
             Hub.state.update { it.copy(weather = "") }
             return
         }
-        val here = lastPosition()?.takeIf {
-            it.latitude.isFinite() && it.longitude.isFinite() &&
-                it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0
-        } ?: return Hub.state.update { it.copy(weather = "Waiting for the phone's location") }
-        val latitude = Messages.coarse(here.latitude)
-        val longitude = Messages.coarse(here.longitude)
-        if ("place" in caps) link.send(Messages.place(latitude, longitude))
-        scope.launch {
-            val report = fetchWeather(latitude, longitude)
+        val here = if (settings.weatherOn) {
+            lastPosition()?.takeIf {
+                it.latitude.isFinite() && it.longitude.isFinite() &&
+                    it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0
+            }
+        } else null
+        if (here == null && pinned.isEmpty()) {
+            Hub.state.update { it.copy(weather = "Waiting for the phone's location") }
+            return
+        }
+        val targets = ArrayList<Triple<String, Double, Double>>(3)
+        if (here != null) {
+            val latitude = Messages.coarse(here.latitude)
+            val longitude = Messages.coarse(here.longitude)
+            if ("place" in caps) link.send(Messages.place(latitude, longitude))
+            targets += Triple("Current", latitude, longitude)
+        }
+        for (c in pinned) {
+            if (targets.size >= 3) break
+            targets += Triple(c.name, Messages.coarse(c.lat), Messages.coarse(c.lon))
+        }
+        weatherJob = scope.launch {
+            val reports = targets.mapNotNull { (name, lat, lon) -> fetchWeather(lat, lon, name) }
             handler.post {
-                if (report != null && link.up) link.send(Messages.weather(report))
-                Hub.state.update { it.copy(weather = report?.summary ?: "Weather is not available right now") }
+                if (gen != weatherGen) return@post
+                if (reports.isNotEmpty() && link.up) {
+                    if ("weather2" in caps) {
+                        reports.forEachIndexed { idx, rep ->
+                            link.send(Messages.weather2(idx, reports.size, rep))
+                        }
+                    } else {
+                        link.send(Messages.weather(reports[0]))
+                    }
+                }
+                Hub.state.update { it.copy(weather = reports.firstOrNull()?.summary ?: "Weather is not available right now") }
             }
         }
     }
@@ -156,9 +190,11 @@ class DailyRelay(
     }
 
     /** One small request to Open-Meteo, which needs no account. The position is already blurred. */
-    private fun fetchWeather(latitude: Double, longitude: Double): WeatherReport? {
+    private fun fetchWeather(latitude: Double, longitude: Double, city: String = "Current"): WeatherReport? {
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$latitude&longitude=$longitude" +
-            "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code" +
+            "&hourly=temperature_2m,precipitation_probability,surface_pressure" +
+            "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=2"
         val connection = URL(url).openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = 15_000
@@ -172,10 +208,10 @@ class DailyRelay(
                     val n = input.read(buf)
                     if (n <= 0) break
                     total += n
-                    if (total > 128 * 1024) return@use null
+                    if (total > 192 * 1024) return@use null
                     out.write(buf, 0, n)
                 }
-                Weather.parse(out.toByteArray().toString(Charsets.UTF_8))
+                Weather.parse(out.toByteArray().toString(Charsets.UTF_8), city)
             }
         } catch (e: Exception) {
             Log.i(TAG, "weather: $e")

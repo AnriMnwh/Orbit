@@ -28,6 +28,7 @@ import com.anari.orbit.link.CustomFaceItem
 import com.anari.orbit.link.Link
 import com.anari.orbit.link.Messages
 import com.anari.orbit.link.NoteItem
+import com.anari.orbit.link.RadioStation
 import com.anari.orbit.link.StepLog
 import com.anari.orbit.link.WatchConfig
 import com.anari.orbit.link.WatchLink
@@ -62,6 +63,11 @@ class LinkService : Service(), WatchLink.Events {
     private lateinit var ota: OtaRelay
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ringtone: Ringtone? = null
+    private val incomingFaces = mutableMapOf<Int, CustomFaceItem>()
+    private val incomingRadio = mutableMapOf<Int, RadioStation>()
+    private var incomingRadioTotal = -1
+    @Volatile private var suppressIncomingRadio = false
+    @Volatile private var pendingTilesUntilMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -86,6 +92,15 @@ class LinkService : Service(), WatchLink.Events {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         registerReceiver(systemEvents, filter, null, handler, Context.RECEIVER_NOT_EXPORTED)
+        Hub.state.update {
+            it.copy(
+                address = it.address ?: settings.watchAddress,
+                notes = it.notes.ifEmpty { settings.loadNotes() },
+                webhooks = it.webhooks.ifEmpty { settings.loadHooks() },
+                customFaces = it.customFaces.ifEmpty { settings.loadCustomFaces() },
+                radioStations = it.radioStations.ifEmpty { settings.loadRadioStations() },
+            )
+        }
         Hub.service = this
     }
 
@@ -125,15 +140,24 @@ class LinkService : Service(), WatchLink.Events {
             link.close()
             thread.quitSafely()
         }
-        Hub.state.update { WatchState(address = settings.watchAddress, steps = it.steps) }
+        Hub.state.update {
+            WatchState(
+                address = settings.watchAddress,
+                steps = it.steps,
+                notes = it.notes,
+                webhooks = it.webhooks,
+                customFaces = it.customFaces,
+                radioStations = it.radioStations,
+            )
+        }
         super.onDestroy()
     }
 
     // ------------------------------------------------- called from other parts
 
     /** Sends one message to the watch. Safe from any thread; dropped while the watch is away. */
-    fun send(json: JSONObject) {
-        handler.post { link.send(json) }
+    fun send(json: JSONObject, done: (() -> Unit)? = null) {
+        handler.post { link.send(json, done) }
     }
 
     /** Notification access was just granted, so media sessions can be read now. */
@@ -153,6 +177,7 @@ class LinkService : Service(), WatchLink.Events {
 
     /** Changes one of the watch's own settings, and shows the change at once on the phone. */
     fun configure(key: String, value: Any) {
+        if (key == "tiles") pendingTilesUntilMs = SystemClock.elapsedRealtime() + 800L
         send(Messages.configure(key, value))
         val jsonVal = if (value is Collection<*>) org.json.JSONArray(value) else value
         Hub.state.update { it.copy(config = (it.config ?: WatchConfig()).merge(JSONObject().put(key, jsonVal))) }
@@ -202,9 +227,66 @@ class LinkService : Service(), WatchLink.Events {
         send(Messages.hooks(list))
     }
 
-    fun saveCustomFaces(list: List<CustomFaceItem>) {
-        Hub.state.update { it.copy(customFaces = list) }
-        send(Messages.customFaces(list))
+    fun previewCustomFace(slot: Int, face: CustomFaceItem) {
+        if ("studio" !in Hub.state.value.caps) return
+        val total = Hub.state.value.customFaces.size.coerceAtLeast(slot + 1).coerceIn(1, 6)
+        send(Messages.customFaceSlot(slot, total, face, live = true, use = false, save = false))
+    }
+
+    fun cancelCustomFacePreview() {
+        if ("studio" !in Hub.state.value.caps) return
+        send(Messages.customFacePreviewEnd())
+    }
+
+    fun saveCustomFaces(list: List<CustomFaceItem>, activeSlot: Int? = null) {
+        val trimmed = list.take(6).ifEmpty { listOf(CustomFaceItem.TEMPLATES[0]) }
+        settings.saveCustomFaces(trimmed)
+        Hub.state.update { it.copy(customFaces = trimmed) }
+        val caps = Hub.state.value.caps
+        if (!Hub.state.value.connected || ("studio" !in caps && "cfaces" !in caps)) {
+            settings.customFacesDirty = true
+            return
+        }
+        settings.customFacesDirty = false
+        if ("studio" in caps) {
+            trimmed.forEachIndexed { i, face ->
+                val isLast = i == trimmed.lastIndex
+                val use = activeSlot != null && activeSlot == i
+                send(Messages.customFaceSlot(i, trimmed.size, face, live = false, use = use, save = isLast))
+            }
+        } else {
+            send(Messages.customFaces(trimmed))
+        }
+    }
+
+    fun saveRadioStations(list: List<RadioStation>) {
+        val clean = list.filter { RadioStation.isValidUrl(it.url) }.take(RadioStation.MAX)
+        settings.saveRadioStations(clean)
+        Hub.state.update { it.copy(radioStations = clean) }
+        val caps = Hub.state.value.caps
+        if (!Hub.state.value.connected || "radio" !in caps) {
+            settings.radioStationsDirty = true
+            return
+        }
+        // Keep dirty until the final BLE write finishes on this connection, and suppress
+        // any concurrent watch->phone hello radio snapshot from overwriting local edits.
+        settings.radioStationsDirty = true
+        suppressIncomingRadio = true
+        if (clean.isEmpty()) {
+            send(Messages.radioClear()) {
+                if (link.up) settings.radioStationsDirty = false
+            }
+        } else {
+            clean.forEachIndexed { i, st ->
+                val isLast = i == clean.lastIndex
+                send(
+                    Messages.radioSlot(i, clean.size, st, save = isLast),
+                    done = if (isLast) {
+                        { if (link.up) settings.radioStationsDirty = false }
+                    } else null,
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------ link events
@@ -224,12 +306,17 @@ class LinkService : Service(), WatchLink.Events {
         daily.stop()
         photos.stop()
         ota.stop()
+        incomingFaces.clear()
+        incomingRadio.clear()
+        incomingRadioTotal = -1
+        suppressIncomingRadio = false
         ring(false)
         locate(false)
         Hub.state.update {
             it.copy(
                 connected = false,
                 orbitLink = false,
+                config = null,
                 assistant = "",
                 track = "",
                 artist = "",
@@ -270,6 +357,17 @@ class LinkService : Service(), WatchLink.Events {
                 daily.refresh()
                 photos.enabled = "photos" in both
                 photos.pump()
+                incomingFaces.clear()
+                incomingRadio.clear()
+                incomingRadioTotal = -1
+                suppressIncomingRadio = false
+                if (settings.customFacesDirty && ("studio" in both || "cfaces" in both)) {
+                    val pending = settings.loadCustomFaces()
+                    if (pending.isNotEmpty()) saveCustomFaces(pending)
+                }
+                if (settings.radioStationsDirty && "radio" in both) {
+                    saveRadioStations(settings.loadRadioStations())
+                }
             }
             // The watch's step count for a day; the phone keeps the history.
             "act" -> {
@@ -279,7 +377,11 @@ class LinkService : Service(), WatchLink.Events {
                 Hub.state.update { it.copy(steps = log.recent(LocalDate.now(), 7)) }
             }
             "cfg" -> {
-                Hub.state.update { it.copy(config = (it.config ?: WatchConfig()).merge(json)) }
+                val ignoreTiles = SystemClock.elapsedRealtime() < pendingTilesUntilMs
+                val mergedJson = if (ignoreTiles && json.has("tiles")) {
+                    JSONObject(json.toString()).apply { remove("tiles") }
+                } else json
+                Hub.state.update { it.copy(config = (it.config ?: WatchConfig()).merge(mergedJson)) }
                 Hub.state.value.config?.let { if (settings.accent != it.accent) settings.accent = it.accent }
             }
             "ota" -> {
@@ -331,20 +433,57 @@ class LinkService : Service(), WatchLink.Events {
                 Hub.state.update { it.copy(webhooks = list) }
             }
             "cfaces" -> {
+                if (settings.customFacesDirty) return
                 val arr = json.optJSONArray("list")
                 val list = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
-                    val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
-                    CustomFaceItem(
-                        name = o.optString("n", "Custom"),
-                        style = o.optInt("s", 0).coerceIn(0, 3),
-                        accent = o.optInt("a", 0).coerceIn(0, WatchConfig.ACCENTS.lastIndex),
-                        photoIdx = o.optInt("p", 0).coerceIn(0, 60),
-                        showDate = o.optBoolean("d", true),
-                        showComps = o.optBoolean("c", true),
-                        bgHex = o.optString("b", "#000000"),
-                    )
+                    arr!!.optJSONObject(i)?.let(CustomFaceItem::fromWireJson)
                 }
-                Hub.state.update { it.copy(customFaces = list) }
+                if (list.isNotEmpty()) {
+                    settings.saveCustomFaces(list)
+                    Hub.state.update { it.copy(customFaces = list) }
+                }
+            }
+            "cface" -> {
+                if (settings.customFacesDirty) return
+                val slot = json.optInt("i", -1)
+                val total = json.optInt("tot", 0)
+                if (slot in 0..5 && total in 1..6) {
+                    if (slot == 0) incomingFaces.clear()
+                    incomingFaces[slot] = CustomFaceItem.fromWireJson(json)
+                    if ((0 until total).all { it in incomingFaces }) {
+                        val next = (0 until total).map { incomingFaces[it]!! }
+                        incomingFaces.clear()
+                        settings.saveCustomFaces(next)
+                        Hub.state.update { it.copy(customFaces = next) }
+                    }
+                }
+            }
+            "radio" -> {
+                if (settings.radioStationsDirty || suppressIncomingRadio) return
+                val total = json.optInt("tot", -1)
+                if (total == 0) {
+                    incomingRadio.clear()
+                    incomingRadioTotal = -1
+                    settings.saveRadioStations(emptyList())
+                    Hub.state.update { it.copy(radioStations = emptyList()) }
+                } else if (total in 1..RadioStation.MAX) {
+                    val slot = json.optInt("i", -1)
+                    val st = RadioStation.fromWireJson(json)
+                    if (slot in 0 until total && st != null) {
+                        if (slot == 0 || total != incomingRadioTotal) {
+                            incomingRadio.clear()
+                            incomingRadioTotal = total
+                        }
+                        incomingRadio[slot] = st
+                        if ((0 until total).all { it in incomingRadio }) {
+                            val next = (0 until total).map { incomingRadio[it]!! }
+                            incomingRadio.clear()
+                            incomingRadioTotal = -1
+                            settings.saveRadioStations(next)
+                            Hub.state.update { it.copy(radioStations = next) }
+                        }
+                    }
+                }
             }
             "shutter" -> {
                 val am = getSystemService(android.media.AudioManager::class.java)

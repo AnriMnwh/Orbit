@@ -162,9 +162,9 @@ class WatchLink(
 
     // ---------------------------------------------------------------- sending
 
-    fun send(json: JSONObject) = sendRaw(Link.line(json))
+    fun send(json: JSONObject, done: (() -> Unit)? = null) = sendRaw(Link.line(json), done)
 
-    fun sendRaw(line: ByteArray) {
+    fun sendRaw(line: ByteArray, done: (() -> Unit)? = null) {
         val rx = rx ?: return
         if (!up) return
         if (line.size > Link.MAX_LINE) {
@@ -172,6 +172,7 @@ class WatchLink(
             return
         }
         for (piece in Link.split(line, mtu - 3)) control += Write(rx, piece, wait = true)
+        if (done != null) control += Then { done() }
         pump()
     }
 

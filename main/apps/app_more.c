@@ -180,51 +180,268 @@ const app_t app_fitness = {
 
 #define WEATHER_COLOR 0xA8C7FA
 
-static const lv_image_dsc_t *weather_icon(void)
+static int wx_city_idx;
+
+static const weather_t *wx_current(void)
 {
-    const char *t = S.weather.text;
+    if (S.weather_city_count > 0) {
+        if (wx_city_idx < 0 || wx_city_idx >= S.weather_city_count || !S.weather_cities[wx_city_idx].valid) {
+            wx_city_idx = 0;
+        }
+        if (S.weather_cities[wx_city_idx].valid) return &S.weather_cities[wx_city_idx];
+    } else {
+        wx_city_idx = 0;
+    }
+    return &S.weather;
+}
+
+static const lv_image_dsc_t *weather_icon_for(const weather_t *w)
+{
+    const char *t = w->text;
     bool clear = strstr(t, "lear") || strstr(t, "unny") || strstr(t, "Sun");
     return clear ? &ic_sun_48 : &ic_cloud_48;
 }
 
-static void weather_fill(lv_obj_t *parent, bool tile)
+static const char *weather_clothing_tip(const weather_t *w)
 {
-    lv_obj_clean(parent);
-    if (!S.weather.valid) {
-        lv_obj_align(ui_icon(parent, &ic_cloud_48, C_FAINT), LV_ALIGN_CENTER, 0, -70);
-        lv_obj_align(ui_label(parent, "No weather yet", F24, C_TEXT), LV_ALIGN_CENTER, 0, -10);
-        lv_obj_t *h = ui_label(parent, "Android phones send it through Gadgetbridge.", F16, C_DIM);
-        lv_obj_set_width(h, 290);
+    bool snowy = strstr(w->text, "now") != NULL;
+    if (snowy || w->feels_c <= 4) return "Heavy winter coat";
+    int max_pop = 0;
+    int n = w->hour_count > WEATHER_HOURS ? WEATHER_HOURS : w->hour_count;
+    for (int i = 0; i < n && i < 6; i++) {
+        if (w->hour_pop[i] > max_pop) max_pop = w->hour_pop[i];
+    }
+    if (max_pop >= 55 || strstr(w->text, "ain") || strstr(w->text, "hower") || strstr(w->text, "hunder")) {
+        return "Bring an umbrella";
+    }
+    if (w->feels_c <= 12) return w->wind_kmh >= 22 ? "Windproof jacket" : "Warm jacket";
+    if (w->feels_c <= 19) return "Light layer or sweater";
+    if (w->feels_c <= 26) return "T-shirt weather";
+    return "Light, breathable clothing";
+}
+
+static void wx_curve_draw(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    const weather_t *w = wx_current();
+    int n = w->hour_count > WEATHER_HOURS ? WEATHER_HOURS : w->hour_count;
+    if (!w->valid || n < 2) return;
+
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    int pad_x = 12, pad_top = 14, pad_bot = 22;
+    int gw = lv_area_get_width(&a) - 2 * pad_x;
+    int gh = lv_area_get_height(&a) - pad_top - pad_bot;
+    if (gw < 20 || gh < 16) return;
+
+    int lo = w->hour_temp[0], hi = w->hour_temp[0];
+    for (int i = 1; i < n; i++) {
+        if (w->hour_temp[i] < lo) lo = w->hour_temp[i];
+        if (w->hour_temp[i] > hi) hi = w->hour_temp[i];
+    }
+    int span = hi - lo;
+    if (span < 4) { lo -= 2; hi += 2; span = hi - lo; }
+
+    lv_color_t acc = ui_accent();
+    /* Precipitation probability bars along the bottom */
+    lv_draw_rect_dsc_t bar;
+    lv_draw_rect_dsc_init(&bar);
+    bar.bg_color = acc;
+    bar.bg_opa = LV_OPA_30;
+    int bw = gw / n - 4;
+    if (bw < 6) bw = 6;
+    if (bw > 18) bw = 18;
+    for (int i = 0; i < n; i++) {
+        int pop = w->hour_pop[i];
+        if (pop < 5) continue;
+        int bh = (gh * pop) / 140;
+        if (bh < 3) bh = 3;
+        int bx = a.x1 + pad_x + (gw * i) / (n - 1) - bw / 2;
+        int by = a.y1 + pad_top + gh - bh;
+        lv_area_t ba = {bx, by, bx + bw, a.y1 + pad_top + gh};
+        lv_draw_rect(layer, &bar, &ba);
+    }
+
+    /* Temperature curve polyline */
+    lv_draw_line_dsc_t ln;
+    lv_draw_line_dsc_init(&ln);
+    ln.color = acc;
+    ln.width = 3;
+    ln.round_start = 1;
+    ln.round_end = 1;
+    for (int i = 0; i < n - 1; i++) {
+        int x1 = a.x1 + pad_x + (gw * i) / (n - 1);
+        int y1 = a.y1 + pad_top + gh - ((w->hour_temp[i] - lo) * gh) / span;
+        int x2 = a.x1 + pad_x + (gw * (i + 1)) / (n - 1);
+        int y2 = a.y1 + pad_top + gh - ((w->hour_temp[i + 1] - lo) * gh) / span;
+        ln.p1.x = x1; ln.p1.y = y1;
+        ln.p2.x = x2; ln.p2.y = y2;
+        lv_draw_line(layer, &ln);
+    }
+
+    /* Start and periodic points */
+    lv_draw_rect_dsc_t pt;
+    lv_draw_rect_dsc_init(&pt);
+    pt.bg_color = C_TEXT;
+    pt.bg_opa = LV_OPA_COVER;
+    pt.radius = LV_RADIUS_CIRCLE;
+    for (int i = 0; i < n; i += 3) {
+        int px = a.x1 + pad_x + (gw * i) / (n - 1);
+        int py = a.y1 + pad_top + gh - ((w->hour_temp[i] - lo) * gh) / span;
+        lv_area_t pa = {px - 3, py - 3, px + 3, py + 3};
+        lv_draw_rect(layer, &pt, &pa);
+    }
+}
+
+static void weather_fill(lv_obj_t *list);
+
+static void wx_next_city(lv_event_t *e)
+{
+    lv_obj_t *list = lv_event_get_user_data(e);
+    if (!list || S.weather_city_count <= 1) return;
+    wx_city_idx = (wx_city_idx + 1) % S.weather_city_count;
+    weather_fill(list);
+}
+
+static void weather_fill(lv_obj_t *list)
+{
+    lv_obj_clean(list);
+    const weather_t *w = wx_current();
+    if (!w->valid) {
+        lv_obj_t *empty = ui_box(list, 308, 220);
+        lv_obj_align(ui_icon(empty, &ic_cloud_48, C_FAINT), LV_ALIGN_CENTER, 0, -48);
+        lv_obj_align(ui_label(empty, "No weather yet", F24, C_TEXT), LV_ALIGN_CENTER, 0, 8);
+        lv_obj_t *h = ui_label(empty, "Turn on Weather in the Orbit phone app.", F16, C_DIM);
+        lv_obj_set_width(h, 280);
         lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(h, LV_ALIGN_CENTER, 0, 44);
+        lv_obj_align(h, LV_ALIGN_CENTER, 0, 56);
+        ui_list_refresh(list);
         return;
     }
-    char buf[32];
+
+    char buf[48];
     lv_color_t acc = ui_accent();
-    lv_obj_t *k = ui_label(parent, "WEATHER", F14, acc);
+
+    /* Header row: city name (tappable to cycle cities when multiple exist) + weather icon */
+    lv_obj_t *hdr = ui_box(list, 308, 48);
+    if (S.weather_city_count > 1) {
+        lv_obj_add_flag(hdr, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(hdr, wx_next_city, LV_EVENT_SHORT_CLICKED, list);
+    }
+    char city_u[56];
+    if (w->city[0]) {
+        int tot = S.weather_city_count > WEATHER_CITIES_MAX ? WEATHER_CITIES_MAX : S.weather_city_count;
+        if (tot > 1) snprintf(city_u, sizeof(city_u), "%s  %d/%d", w->city, wx_city_idx + 1, tot);
+        else snprintf(city_u, sizeof(city_u), "%s", w->city);
+    } else {
+        strlcpy(city_u, "WEATHER", sizeof(city_u));
+    }
+    for (char *p = city_u; *p; p++) {
+        if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+    }
+    lv_obj_t *k = ui_label_fit(hdr, city_u, F14, acc, 240);
     lv_obj_set_style_text_letter_space(k, 2, 0);
-    lv_obj_align(k, LV_ALIGN_TOP_LEFT, 74, 72);
-    lv_obj_align(ui_icon(parent, weather_icon(), acc), LV_ALIGN_TOP_RIGHT, -74, 68);
-    snprintf(buf, sizeof(buf), "%d\xC2\xB0", S.weather.temp_c);
-    lv_obj_t *temp = ui_label(parent, buf, &font_num_hero_light, C_TEXT);
-    lv_obj_align(temp, LV_ALIGN_TOP_LEFT, 70, 96);
-    lv_obj_align(ui_label_fit(parent, S.weather.text, F28, C_TEXT, 320), LV_ALIGN_TOP_LEFT, 74, 248);
-    snprintf(buf, sizeof(buf), "High %d\xC2\xB0   Low %d\xC2\xB0", S.weather.hi_c, S.weather.lo_c);
-    lv_obj_align(ui_label(parent, buf, F20, C_DIM), LV_ALIGN_TOP_LEFT, 74, 290);
-    LV_UNUSED(tile);
+    lv_obj_align(k, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(ui_icon(hdr, weather_icon_for(w), acc), LV_ALIGN_RIGHT_MID, 0, 0);
+
+    /* Current temperature + condition + H/L + feels-like */
+    snprintf(buf, sizeof(buf), "%d\xC2\xB0", w->temp_c);
+    ui_label(list, buf, &font_num_big, C_TEXT);
+    ui_label_fit(list, w->text[0] ? w->text : "Clear", F28, C_TEXT, 308);
+
+    if (w->feels_c != w->temp_c || w->pressure_hpa > 0) {
+        snprintf(buf, sizeof(buf), "Feels %d\xC2\xB0  " LV_SYMBOL_BULLET "  H %d\xC2\xB0  L %d\xC2\xB0", w->feels_c, w->hi_c, w->lo_c);
+    } else {
+        snprintf(buf, sizeof(buf), "High %d\xC2\xB0   Low %d\xC2\xB0", w->hi_c, w->lo_c);
+    }
+    ui_label(list, buf, F16, C_DIM);
+
+    /* Clothing tip banner */
+    lv_obj_t *tip = ui_box(list, 308, 38);
+    lv_obj_set_style_bg_color(tip, C_SURF, 0);
+    lv_obj_set_style_bg_opa(tip, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(tip, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_set_style_border_width(tip, 4, 0);
+    lv_obj_set_style_border_color(tip, acc, 0);
+    lv_obj_set_style_border_opa(tip, LV_OPA_COVER, 0);
+    lv_obj_align(ui_label_fit(tip, weather_clothing_tip(w), F16, C_TEXT, 284), LV_ALIGN_LEFT_MID, 12, 0);
+
+    /* 12-hour forecast curve */
+    int hc = w->hour_count > WEATHER_HOURS ? WEATHER_HOURS : w->hour_count;
+    if (hc >= 2) {
+        lv_obj_t *ck = ui_label(list, "NEXT 12 HOURS", F14, C_DIM);
+        lv_obj_set_style_text_letter_space(ck, 2, 0);
+        lv_obj_set_style_margin_top(ck, 6, 0);
+
+        lv_obj_t *graph = ui_box(list, 308, 106);
+        lv_obj_set_style_bg_color(graph, C_SURF, 0);
+        lv_obj_set_style_bg_opa(graph, LV_OPA_COVER, 0);
+        lv_obj_add_event_cb(graph, wx_curve_draw, LV_EVENT_DRAW_MAIN, NULL);
+
+        int h0 = w->hour_start % 24;
+        int hm = (h0 + (hc - 1) / 2) % 24;
+        int h11 = (h0 + hc - 1) % 24;
+        snprintf(buf, sizeof(buf), "%02d:00", h0);
+        lv_obj_align(ui_label(graph, buf, F14, C_DIM), LV_ALIGN_BOTTOM_LEFT, 10, -4);
+        if (hc >= 5) {
+            snprintf(buf, sizeof(buf), "%02d:00", hm);
+            lv_obj_align(ui_label(graph, buf, F14, C_DIM), LV_ALIGN_BOTTOM_MID, 0, -4);
+        }
+        snprintf(buf, sizeof(buf), "%02d:00", h11);
+        lv_obj_align(ui_label(graph, buf, F14, C_DIM), LV_ALIGN_BOTTOM_RIGHT, -10, -4);
+    }
+
+    /* Barometer, humidity & wind metrics */
+    if (w->pressure_hpa > 0 || w->humidity >= 0 || w->wind_kmh >= 0) {
+        lv_obj_t *row = ui_box(list, 308, 72);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(row, 6, 0);
+        lv_obj_set_style_margin_top(row, 4, 0);
+
+        struct { const char *k; char v[20]; char sub[12]; } cols[3] = {0};
+        cols[0].k = "BAROMETER";
+        if (w->pressure_hpa > 0) {
+            snprintf(cols[0].v, sizeof(cols[0].v), "%d", w->pressure_hpa);
+            snprintf(cols[0].sub, sizeof(cols[0].sub), "%s",
+                     w->pressure_trend > 0 ? "Rising" : (w->pressure_trend < 0 ? "Falling" : "Steady"));
+        } else {
+            strlcpy(cols[0].v, "--", sizeof(cols[0].v));
+            strlcpy(cols[0].sub, "hPa", sizeof(cols[0].sub));
+        }
+        cols[1].k = "HUMIDITY";
+        if (w->humidity >= 0) snprintf(cols[1].v, sizeof(cols[1].v), "%d%%", w->humidity);
+        else strlcpy(cols[1].v, "--", sizeof(cols[1].v));
+        strlcpy(cols[1].sub, "RH", sizeof(cols[1].sub));
+        cols[2].k = "WIND";
+        if (w->wind_kmh >= 0) snprintf(cols[2].v, sizeof(cols[2].v), "%d", w->wind_kmh);
+        else strlcpy(cols[2].v, "--", sizeof(cols[2].v));
+        strlcpy(cols[2].sub, "km/h", sizeof(cols[2].sub));
+
+        for (int i = 0; i < 3; i++) {
+            lv_obj_t *box = ui_box(row, 98, 72);
+            lv_obj_set_style_bg_color(box, C_SURF, 0);
+            lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+            lv_obj_align(ui_label(box, cols[i].k, F14, C_DIM), LV_ALIGN_TOP_LEFT, 8, 6);
+            lv_obj_align(ui_label(box, cols[i].v, F24, i == 0 ? acc : C_TEXT), LV_ALIGN_LEFT_MID, 8, 2);
+            lv_obj_align(ui_label(box, cols[i].sub, F14, C_DIM), LV_ALIGN_BOTTOM_LEFT, 8, -4);
+        }
+    }
+
+    ui_list_refresh(list);
 }
 
 static void weather_event(evt_t e, void *data, void *user)
 {
     LV_UNUSED(data);
-    if (e == EVT_WEATHER || e == EVT_SETTINGS) weather_fill(user, false);
+    if (e == EVT_WEATHER || e == EVT_SETTINGS) weather_fill(user);
 }
 
 static void weather_create(lv_obj_t *scr)
 {
-    lv_obj_t *box = ui_box(scr, SCR, SCR);
-    bus_watch(scr, weather_event, box);
-    weather_fill(box, false);
+    lv_obj_t *list = ui_list(scr);
+    bus_watch(scr, weather_event, list);
+    weather_fill(list);
 }
 
 const app_t app_weather = {
@@ -237,12 +454,41 @@ static void weather_tile_open(lv_event_t *e)
     shell_open(&app_weather);
 }
 
+static void weather_tile_fill(lv_obj_t *box)
+{
+    lv_obj_clean(box);
+    const weather_t *w = &S.weather;
+    if (!w->valid) {
+        lv_obj_align(ui_icon(box, &ic_cloud_48, C_FAINT), LV_ALIGN_CENTER, 0, -40);
+        lv_obj_align(ui_label(box, "No weather", F24, C_DIM), LV_ALIGN_CENTER, 0, 20);
+        return;
+    }
+    char buf[32];
+    lv_color_t acc = ui_accent();
+    lv_obj_t *k = ui_label(box, "WEATHER", F14, acc);
+    lv_obj_set_style_text_letter_space(k, 2, 0);
+    lv_obj_align(k, LV_ALIGN_TOP_LEFT, 74, 72);
+    lv_obj_align(ui_icon(box, weather_icon_for(w), acc), LV_ALIGN_TOP_RIGHT, -74, 68);
+    snprintf(buf, sizeof(buf), "%d\xC2\xB0", w->temp_c);
+    lv_obj_align(ui_label(box, buf, &font_num_hero_light, C_TEXT), LV_ALIGN_TOP_LEFT, 70, 96);
+    lv_obj_align(ui_label_fit(box, w->text, F28, C_TEXT, 320), LV_ALIGN_TOP_LEFT, 74, 248);
+    snprintf(buf, sizeof(buf), "H %d\xC2\xB0  L %d\xC2\xB0", w->hi_c, w->lo_c);
+    lv_obj_align(ui_label(box, buf, F20, C_DIM), LV_ALIGN_TOP_LEFT, 74, 290);
+}
+
+static void weather_tile_event(evt_t e, void *data, void *user)
+{
+    LV_UNUSED(data);
+    if (e == EVT_WEATHER || e == EVT_SETTINGS) weather_tile_fill(user);
+}
+
 void weather_tile_create(lv_obj_t *tile)
 {
     lv_obj_t *box = ui_box(tile, SCR, SCR);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(box, weather_tile_open, LV_EVENT_SHORT_CLICKED, NULL);
-    bus_watch(tile, weather_event, box);
-    weather_fill(box, true);
+    bus_watch(tile, weather_tile_event, box);
+    weather_tile_fill(box);
 }
 
 /* ------------------------------------------------------------- calculator */

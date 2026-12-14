@@ -80,7 +80,19 @@ static void apply(void *arg)
         bus_emit(EVT_GPS, NULL);
         break;
     case K_WEATHER:
-        S.weather = m->weather;
+        memset(&S.weather, 0, sizeof(S.weather));
+        S.weather.valid = m->weather.valid;
+        S.weather.temp_c = m->weather.temp_c;
+        S.weather.hi_c = m->weather.hi_c;
+        S.weather.lo_c = m->weather.lo_c;
+        S.weather.feels_c = m->weather.temp_c;
+        S.weather.humidity = -1;
+        S.weather.wind_kmh = -1;
+        strlcpy(S.weather.text, m->weather.text, sizeof(S.weather.text));
+        if (!link_app()) {
+            S.weather_city_count = 0;
+            for (int i = 0; i < WEATHER_CITIES_MAX; i++) S.weather_cities[i].valid = false;
+        }
         bus_emit(EVT_WEATHER, NULL);
         break;
     case K_FIND:

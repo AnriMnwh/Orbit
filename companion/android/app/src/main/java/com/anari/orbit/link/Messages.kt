@@ -89,15 +89,32 @@ object Agenda {
     private fun utcDate(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
 }
 
+/** A user-pinned city for multi-city weather sync. */
+data class WeatherCity(val name: String, val lat: Double, val lon: Double)
+
 /** Today's weather. Temperatures in Celsius; [code] is the World Meteorological Organization's weather code. */
-data class WeatherReport(val temp: Double, val high: Double, val low: Double, val code: Int) {
+data class WeatherReport(
+    val temp: Double,
+    val high: Double,
+    val low: Double,
+    val code: Int,
+    val city: String = "Current",
+    val feelsLike: Double = temp,
+    val humidity: Int = -1,
+    val windKmh: Int = -1,
+    val pressureHpa: Int = 0,
+    val pressureTrend: Int = 0,
+    val hourStart: Int = 0,
+    val hourTemps: List<Int> = emptyList(),
+    val hourPops: List<Int> = emptyList(),
+) {
     val text get() = Weather.describe(code)
     val summary get() = if (temp.isFinite()) "${temp.roundToInt()}°, ${text.lowercase()}" else text
 }
 
 object Weather {
     /** Reads Open-Meteo's forecast reply. Null when it is not what was asked for. */
-    fun parse(body: String): WeatherReport? = try {
+    fun parse(body: String, city: String = "Current"): WeatherReport? = try {
         val json = JSONObject(body)
         val now = json.getJSONObject("current")
         val day = json.getJSONObject("daily")
@@ -105,7 +122,78 @@ object Weather {
         val high = day.getJSONArray("temperature_2m_max").getDouble(0)
         val low = day.getJSONArray("temperature_2m_min").getDouble(0)
         if (!temp.isFinite() || !high.isFinite() || !low.isFinite()) null
-        else WeatherReport(temp = temp, high = high, low = low, code = now.optInt("weather_code", -1))
+        else {
+            val feelsRaw = now.optDouble("apparent_temperature", temp)
+            val feels = if (feelsRaw.isFinite()) feelsRaw else temp
+            val humRaw = now.optDouble("relative_humidity_2m", Double.NaN)
+            val hum = if (humRaw.isFinite()) humRaw.roundToInt().coerceIn(0, 100) else -1
+            val wndRaw = now.optDouble("wind_speed_10m", Double.NaN)
+            val wnd = if (wndRaw.isFinite()) wndRaw.roundToInt().coerceIn(0, 300) else -1
+            val prsRaw = now.optDouble("surface_pressure", Double.NaN)
+            val prs = if (prsRaw.isFinite()) prsRaw.roundToInt().coerceIn(0, 1200) else 0
+
+            val curTime = if (!now.isNull("time")) now.optString("time", "") else ""
+            val curHourPrefix = if (curTime.length >= 13) curTime.substring(0, 13) else ""
+            val curHour = if (curTime.length >= 13) curTime.substring(11, 13).toIntOrNull()?.coerceIn(0, 23) ?: 0 else 0
+
+            var trend = 0
+            val hourTemps = ArrayList<Int>(12)
+            val hourPops = ArrayList<Int>(12)
+            val hourly = json.optJSONObject("hourly")
+            if (hourly != null) {
+                val times = hourly.optJSONArray("time")
+                val temps = hourly.optJSONArray("temperature_2m")
+                val pops = hourly.optJSONArray("precipitation_probability")
+                val presses = hourly.optJSONArray("surface_pressure")
+                if (times != null && temps != null && times.length() > 0) {
+                    var startIdx = if (curHourPrefix.isEmpty()) 0 else -1
+                    if (curHourPrefix.isNotEmpty()) {
+                        for (i in 0 until times.length()) {
+                            val ts = if (!times.isNull(i)) times.optString(i, "") else ""
+                            if (ts.startsWith(curHourPrefix)) {
+                                startIdx = i
+                                break
+                            }
+                        }
+                    }
+                    if (startIdx >= 0) {
+                        val count = minOf(12, temps.length() - startIdx)
+                        for (k in 0 until count) {
+                            val tv = temps.optDouble(startIdx + k, temp)
+                            hourTemps += (if (tv.isFinite()) tv else temp).roundToInt().coerceIn(-90, 90)
+                            val pv = pops?.optDouble(startIdx + k, 0.0) ?: 0.0
+                            hourPops += (if (pv.isFinite()) pv else 0.0).roundToInt().coerceIn(0, 100)
+                        }
+                        if (presses != null && startIdx + 3 < presses.length() && startIdx < presses.length()) {
+                            val p0 = presses.optDouble(startIdx, Double.NaN)
+                            val p3 = presses.optDouble(startIdx + 3, Double.NaN)
+                            if (p0.isFinite() && p3.isFinite()) {
+                                trend = when {
+                                    p3 - p0 >= 1.5 -> 1
+                                    p3 - p0 <= -1.5 -> -1
+                                    else -> 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            WeatherReport(
+                temp = temp,
+                high = high,
+                low = low,
+                code = now.optInt("weather_code", -1),
+                city = Link.clipUtf8(city.trim().ifEmpty { "Current" }, 23),
+                feelsLike = feels,
+                humidity = hum,
+                windKmh = wnd,
+                pressureHpa = prs,
+                pressureTrend = trend,
+                hourStart = curHour,
+                hourTemps = hourTemps,
+                hourPops = hourPops,
+            )
+        }
     } catch (e: Exception) {
         null
     }
@@ -142,6 +230,31 @@ object Messages {
     fun weather(report: WeatherReport): JSONObject = JSONObject().put("t", "weather")
         .put("temp", kelvin(report.temp)).put("hi", kelvin(report.high)).put("lo", kelvin(report.low))
         .put("txt", report.text)
+
+    /** Rich multi-city weather with 12-hour curve and barometer (one line per city). */
+    fun weather2(slot: Int, total: Int, report: WeatherReport): JSONObject = JSONObject()
+        .put("t", "weather2")
+        .put("i", slot.coerceIn(0, 2))
+        .put("tot", total.coerceIn(1, 3))
+        .put("city", Link.clipUtf8(report.city.trim().ifEmpty { "Current" }, 23))
+        .put("temp", safeC(report.temp))
+        .put("hi", safeC(report.high))
+        .put("lo", safeC(report.low))
+        .put("fl", safeC(report.feelsLike))
+        .put("hum", report.humidity.coerceIn(-1, 100))
+        .put("wnd", report.windKmh.coerceIn(-1, 300))
+        .put("prs", report.pressureHpa.coerceIn(0, 1200))
+        .put("tr", report.pressureTrend.coerceIn(-1, 1))
+        .put("code", if (report.code in 0..99) report.code else 255)
+        .put("txt", Link.clipUtf8(report.text, 23))
+        .put("h0", report.hourStart.coerceIn(0, 23))
+        .put("ht", JSONArray(report.hourTemps.take(12).map { it.coerceIn(-90, 90) }))
+        .put("hp", JSONArray(report.hourPops.take(12).map { it.coerceIn(0, 100) }))
+
+    fun weatherClear(): JSONObject = JSONObject().put("t", "weather2").put("tot", 0)
+
+    private fun safeC(celsius: Double) =
+        if (celsius.isFinite()) celsius.roundToInt().coerceIn(-90, 90) else 0
 
     private fun kelvin(celsius: Double) =
         if (celsius.isFinite()) ((celsius.coerceIn(-100.0, 100.0) + 273.15) * 100).roundToInt() / 100.0 else 273.15
@@ -222,6 +335,7 @@ object Messages {
         ),
     )
 
+    /** Legacy v1 compact list (fits 6 max-length faces well inside Link.MAX_LINE = 1000 B). */
     fun customFaces(items: List<CustomFaceItem>): JSONObject = JSONObject().put("t", "cfaces").put(
         "list",
         JSONArray(
@@ -233,10 +347,103 @@ object Messages {
                     .put("p", it.photoIdx.coerceIn(0, 60))
                     .put("d", it.showDate)
                     .put("c", it.showComps)
-                    .put("b", it.bgHex)
+                    .put("b", CustomFaceItem.sanitizeHex(it.bgHex, "#000000"))
             },
         ),
     )
+
+    /** Single custom face slot message for Studio live preview or per-slot save. */
+    fun customFaceSlot(
+        slot: Int,
+        total: Int,
+        face: CustomFaceItem,
+        live: Boolean = false,
+        use: Boolean = false,
+        save: Boolean = !live,
+    ): JSONObject = face.toWireJson()
+        .put("t", "cface")
+        .put("i", slot.coerceIn(0, 5))
+        .put("tot", total.coerceIn(1, 6))
+        .put("live", live)
+        .put("use", use)
+        .put("save", save)
+
+    /** Ends a transient Studio live preview and restores the watch's saved face. */
+    fun customFacePreviewEnd(): JSONObject = JSONObject().put("t", "cface").put("cancel", true)
+
+    /** Single Internet Radio station slot for per-slot BLE sync (well under Link.MAX_LINE). */
+    fun radioSlot(slot: Int, total: Int, station: RadioStation, save: Boolean): JSONObject {
+        val cleanUrl = station.url.trim()
+        require(RadioStation.isValidUrl(cleanUrl)) { "Invalid radio stream URL" }
+        return JSONObject()
+            .put("t", "radio")
+            .put("i", slot.coerceIn(0, RadioStation.MAX - 1))
+            .put("tot", total.coerceIn(1, RadioStation.MAX))
+            .put("n", Link.clipUtf8(station.name.trim().ifEmpty { "Station" }, 23))
+            .put("g", Link.clipUtf8(station.genre.trim(), 15))
+            .put("u", cleanUrl)
+            .put("save", save)
+    }
+
+    /** Clears all Internet Radio stations on the watch. */
+    fun radioClear(): JSONObject = JSONObject().put("t", "radio").put("tot", 0)
+}
+
+data class RadioStation(val name: String, val genre: String, val url: String) {
+    fun toWireJson(): JSONObject {
+        val cleanUrl = url.trim()
+        require(isValidUrl(cleanUrl)) { "Invalid radio stream URL" }
+        return JSONObject()
+            .put("n", Link.clipUtf8(name.trim().ifEmpty { "Station" }, 23))
+            .put("g", Link.clipUtf8(genre.trim(), 15))
+            .put("u", cleanUrl)
+    }
+
+    companion object {
+        const val MAX = 12
+        private val PLAYLIST_EXTS = listOf(".m3u8", ".m3u", ".pls", ".xspf", ".asx")
+
+        val DEFAULTS = listOf(
+            RadioStation("Groove Salad", "Ambient", "https://ice1.somafm.com/groovesalad-128-mp3"),
+            RadioStation("Drone Zone", "Space", "https://ice1.somafm.com/dronezone-128-mp3"),
+            RadioStation("DEF CON Radio", "Electronic", "https://ice1.somafm.com/defcon-128-mp3"),
+            RadioStation("Sonic Universe", "Nu Jazz", "https://ice1.somafm.com/sonicuniverse-128-mp3"),
+        )
+
+        fun isValidUrl(raw: String): Boolean {
+            val u = raw.trim()
+            if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) return false
+            val bytes = u.toByteArray(Charsets.UTF_8)
+            if (bytes.size < 10 || bytes.size > 127) return false
+            return u.none { it.code <= 0x20 || it.code == 0x7F }
+        }
+
+        fun isPlaylistUrl(raw: String): Boolean {
+            val path = raw.trim().substringBefore('?').substringBefore('#').lowercase()
+            return PLAYLIST_EXTS.any { path.endsWith(it) }
+        }
+
+        /** True when a Radio Browser entry is a direct MP3/AAC stream the watch decoder can play. */
+        fun isCompatibleStream(url: String, codec: String, hls: Int): Boolean {
+            if (hls != 0) return false
+            if (!isValidUrl(url) || isPlaylistUrl(url)) return false
+            val c = codec.trim().lowercase()
+            return c.contains("mp3") || c.contains("aac")
+        }
+
+        private fun cleanStr(o: JSONObject, key: String): String {
+            val v = o.opt(key)
+            return if (v == null || v === JSONObject.NULL) "" else v.toString().trim()
+        }
+
+        fun fromWireJson(o: JSONObject): RadioStation? {
+            val u = cleanStr(o, "u")
+            if (!isValidUrl(u)) return null
+            val n = Link.clipUtf8(cleanStr(o, "n").ifEmpty { "Station" }, 23)
+            val g = Link.clipUtf8(cleanStr(o, "g"), 15)
+            return RadioStation(n, g, u)
+        }
+    }
 }
 
 data class NoteItem(val text: String, val done: Boolean = false)
@@ -251,9 +458,87 @@ data class CustomFaceItem(
     val showDate: Boolean = true,
     val showComps: Boolean = true,
     val bgHex: String = "#000000",
+    val fx: Int = 0,
+    val showSec: Boolean = true,
+    val rimBind: Int = 0,
+    val rimText: String = "",
+    val clockX: Int = 0,
+    val clockY: Int = 0,
+    val dateX: Int = 0,
+    val dateY: Int = 0,
+    val compY: Int = 0,
+    val clockScale: Int = 100,
+    val accentHex: String = "",
 ) {
+    fun toWireJson(): JSONObject = JSONObject()
+        .put("n", Link.clipUtf8(name.trim().ifEmpty { "Custom" }, 15))
+        .put("s", style.coerceIn(0, LAYOUTS.lastIndex))
+        .put("a", accent.coerceIn(0, WatchConfig.ACCENTS.lastIndex))
+        .put("p", photoIdx.coerceIn(0, 60))
+        .put("d", showDate)
+        .put("c", showComps)
+        .put("b", sanitizeHex(bgHex, "#000000"))
+        .put("fx", fx.coerceIn(0, FX_NAMES.lastIndex))
+        .put("sec", showSec)
+        .put("rb", rimBind.coerceIn(0, RIM_BINDS.lastIndex))
+        .put("cx", clockX.coerceIn(-60, 60))
+        .put("cy", clockY.coerceIn(-70, 70))
+        .put("dx", dateX.coerceIn(-60, 60))
+        .put("dy", dateY.coerceIn(-80, 80))
+        .put("ky", compY.coerceIn(-80, 45))
+        .put("sc", clockScale.coerceIn(70, 120))
+        .apply {
+            val ah = sanitizeHex(accentHex, "")
+            if (ah.isNotEmpty()) put("ah", ah)
+            val rt = Link.clipUtf8(rimText.trim(), 23)
+            if (rt.isNotEmpty()) put("rt", rt)
+        }
+
+    fun toShareJson(): String = toWireJson().put("orbitface", 2).toString(2)
+
     companion object {
-        val LAYOUTS = listOf("Digital", "Compact", "Analog", "Minimal")
+        val LAYOUTS = listOf("Digital", "Compact", "Analog", "Minimal", "LCD", "Neon", "Flip", "Dot", "Comet")
+        val FX_NAMES = listOf("None", "Stars", "Meteors", "Grid", "Halo")
+        val RIM_BINDS = listOf("Off", "Date", "Battery", "Steps", "Weather", "Custom")
+
+        fun sanitizeHex(raw: String, fallback: String): String {
+            val s = raw.trim()
+            val normalized = if (Regex("^[0-9a-fA-F]{6}$").matches(s)) "#$s" else s
+            return if (Regex("^#[0-9a-fA-F]{6}$").matches(normalized)) normalized.uppercase() else fallback
+        }
+
+        private fun JSONObject.optStr(key: String): String? =
+            opt(key)?.takeUnless { it === JSONObject.NULL }?.toString()
+
+        fun fromWireJson(o: JSONObject): CustomFaceItem = CustomFaceItem(
+            name = (o.optStr("n") ?: o.optStr("name") ?: "Custom").trim().ifEmpty { "Custom" }.take(15),
+            style = o.optInt("s", o.optInt("style", 0)).coerceIn(0, LAYOUTS.lastIndex),
+            accent = o.optInt("a", o.optInt("accent", 0)).coerceIn(0, WatchConfig.ACCENTS.lastIndex),
+            photoIdx = o.optInt("p", o.optInt("photo_idx", 0)).coerceIn(0, 60),
+            showDate = o.optBoolean("d", o.optBoolean("show_date", true)),
+            showComps = o.optBoolean("c", o.optBoolean("show_comps", true)),
+            bgHex = sanitizeHex(o.optStr("b") ?: o.optStr("bg") ?: "#000000", "#000000"),
+            fx = o.optInt("fx", 0).coerceIn(0, FX_NAMES.lastIndex),
+            showSec = o.optBoolean("sec", o.optBoolean("show_sec", true)),
+            rimBind = o.optInt("rb", o.optInt("rim_bind", 0)).coerceIn(0, RIM_BINDS.lastIndex),
+            rimText = (o.optStr("rt") ?: o.optStr("rim_text") ?: "").take(23),
+            clockX = o.optInt("cx", o.optInt("clock_x", 0)).coerceIn(-60, 60),
+            clockY = o.optInt("cy", o.optInt("clock_y", 0)).coerceIn(-70, 70),
+            dateX = o.optInt("dx", o.optInt("date_x", 0)).coerceIn(-60, 60),
+            dateY = o.optInt("dy", o.optInt("date_y", 0)).coerceIn(-80, 80),
+            compY = o.optInt("ky", o.optInt("comp_y", 0)).coerceIn(-80, 45),
+            clockScale = o.optInt("sc", o.optInt("clock_scale", 100)).coerceIn(70, 120),
+            accentHex = sanitizeHex(o.optStr("ah") ?: o.optStr("accent_hex") ?: "", ""),
+        )
+
+        val TEMPLATES = listOf(
+            CustomFaceItem("Comet", style = 8, accent = 2, bgHex = "#000000", fx = 1, showDate = true, showComps = false, showSec = true, rimBind = 1),
+            CustomFaceItem("Cyber Neon", style = 5, accent = 0, bgHex = "#06020A", fx = 3, showDate = true, showComps = true, showSec = true, rimBind = 2),
+            CustomFaceItem("Retro LCD", style = 4, accent = 3, bgHex = "#040A04", fx = 0, showDate = true, showComps = true, showSec = true, rimBind = 3),
+            CustomFaceItem("Split Flap", style = 6, accent = 1, bgHex = "#0A0A0A", fx = 4, showDate = true, showComps = true, showSec = false, rimBind = 4),
+            CustomFaceItem("Dot Matrix", style = 7, accent = 6, bgHex = "#000000", fx = 0, showDate = true, showComps = false, showSec = true, rimBind = 1),
+            CustomFaceItem("Starfield", style = 3, accent = 7, bgHex = "#02040C", fx = 2, showDate = true, showComps = false, showSec = true, rimBind = 5, rimText = "ORBIT"),
+        )
     }
 }
 
@@ -276,6 +561,8 @@ data class WatchConfig(
     val compRight: Int = 1,
     val faces: List<Int> = listOf(0, 1, 2, 3, 4, 5),
     val styles: List<Int> = listOf(0, 0, 0, 0, 0, 0),
+    val tiles: List<Int> = listOf(1, 2, 3, 4, 5, 7),
+    val tilesReported: Boolean = false,
     val gridLauncher: Boolean = false,
     val themeLight: Boolean = false,
     val wristFlick: Boolean = true,
@@ -305,11 +592,19 @@ data class WatchConfig(
         styles = json.optJSONArray("styles")?.let { arr ->
             (0 until FACES.size).map { i -> if (i < arr.length()) arr.optInt(i, 0).coerceIn(0, 2) else styles.getOrElse(i) { 0 } }
         } ?: styles,
+        tiles = json.optJSONArray("tiles")?.let { arr ->
+            (0 until arr.length()).map { arr.optInt(it, -1) }.filter { it in 1..TILES.size }.distinct().take(6)
+        } ?: tiles,
+        tilesReported = tilesReported || json.optJSONArray("tiles") != null,
     )
 
     companion object {
         val FACES = listOf("Digital", "Analog", "Modular", "Photo", "Minimal", "Custom")
         val COMPLICATIONS = listOf("Battery", "Steps", "Weather", "Day", "Pet", "Agenda", "None")
+        /** 1-based tile IDs matching orbit.h TILE_MUSIC(1)..TILE_AGENDA(7). */
+        val TILES = listOf("Music", "Steps", "Weather", "Timer", "Alarm", "Pet", "Agenda")
+        /** Wide tiles span full Start Screen width (matching home.c is_wide_tile). */
+        val WIDE_TILES = setOf(1, 3, 7)
         /** Matches main/ui/face_picker.c STYLE_NAMES; Minimal and Custom have no style variants. */
         val FACE_STYLES = listOf(
             listOf("Lock", "Stacked", "Pure"),

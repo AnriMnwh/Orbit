@@ -81,6 +81,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anari.orbit.link.Link
+import com.anari.orbit.link.RadioStation
 import com.anari.orbit.link.StepLog
 import com.anari.orbit.link.WatchConfig
 import kotlinx.coroutines.flow.update
@@ -99,6 +100,8 @@ class MainActivity : ComponentActivity() {
                 steps = StepLog(settings.stepLog).recent(LocalDate.now(), 7),
                 notes = settings.loadNotes(),
                 webhooks = settings.loadHooks(),
+                customFaces = settings.loadCustomFaces(),
+                radioStations = settings.loadRadioStations(),
             )
         }
         LinkService.start(this, quick = true)
@@ -141,15 +144,16 @@ private fun demoWatch(accent: Int) = WatchState(
     address = "00:00:00:00:00:00",
     connected = true,
     orbitLink = true,
-    firmware = "Orbit 2.0.0",
+    firmware = "Orbit 2.2.0",
     battery = 82,
     track = "Low Tide",
     artist = "Paper Lanterns",
     caps = Link.CAPS.toSet(),
-    config = WatchConfig(face = 0, accent = accent, alwaysOn = 1, clock24 = true),
+    config = WatchConfig(face = 0, accent = accent, alwaysOn = 1, clock24 = true, tilesReported = true),
     weather = "18°, clear",
     nextEvent = "Band practice, Wed 19:00",
     steps = listOf(5200, 8100, 3900, 11200, 6400, 7300, 3482).mapIndexed { i, n -> LocalDate.now().minusDays(6L - i) to n },
+    radioStations = RadioStation.DEFAULTS,
 )
 
 private enum class Pivot(val label: String) {

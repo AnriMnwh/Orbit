@@ -123,3 +123,9 @@ void svc_memo_delete(int index);
 void svc_shutter_snap(void);   /* phone camera shutter over BLE HID / link */
 void svc_notes_sync(void);     /* push checklist toggle state back to phone */
 void svc_webhook_fire(int index);
+
+/* --- Internet Radio (Wi-Fi streaming MP3/AAC) --- */
+void svc_radio_play(int index);
+void svc_radio_stop(void);
+void svc_radio_volume(int percent);
+void svc_radio_bands(uint8_t out[RADIO_BANDS]);

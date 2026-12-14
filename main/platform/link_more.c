@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "cJSON.h"
 #include "esp_heap_caps.h"
@@ -265,13 +266,13 @@ static void phone_message(cJSON *msg)
  * Everything in this block runs on the LVGL thread. */
 
 static bool watching, act_due;
-static char cfg_sent[448]; /* the last settings line the phone was given */
+static char cfg_sent[512]; /* the last settings line the phone was given */
 
 static void cfg_send(void)
 {
     if (!link_has(LINK_CAP_CFG)) return;
-    char faces[32] = "[", styles[32] = "[";
-    int fn = 0;
+    char faces[32] = "[", styles[32] = "[", tiles_s[32] = "[";
+    int fn = 0, tn = 0;
     for (int i = 0; i < FACE_COUNT; i++) {
         if (CFG.face_order[i] < FACE_COUNT) {
             char buf[8];
@@ -282,17 +283,30 @@ static void cfg_send(void)
         snprintf(sbuf, sizeof(sbuf), "%s%d", i ? "," : "", CFG.face_style[i]);
         strlcat(styles, sbuf, sizeof(styles));
     }
+    uint16_t tseen = 0;
+    for (int i = 0; i < TILE_SLOTS; i++) {
+        uint8_t t = CFG.tiles[i];
+        if (t == TILE_NONE) break;
+        if (t < TILE_KINDS && !(tseen & (1u << t))) {
+            tseen |= (uint16_t)(1u << t);
+            char tbuf[8];
+            snprintf(tbuf, sizeof(tbuf), "%s%d", tn++ ? "," : "", t);
+            strlcat(tiles_s, tbuf, sizeof(tiles_s));
+        }
+    }
     strlcat(faces, "]", sizeof(faces));
     strlcat(styles, "]", sizeof(styles));
+    strlcat(tiles_s, "]", sizeof(tiles_s));
 
-    char line[448];
+    char line[512];
     snprintf(line, sizeof(line),
              "{\"t\":\"cfg\",\"brightness\":%d,\"dnd\":%s,\"h24\":%s,\"raise\":%s,\"sound\":%s,\"aod\":%d,\"timeout\":%d,"
-             "\"goal\":%d,\"face\":%d,\"accent\":%d,\"compL\":%d,\"compR\":%d,\"grid\":%s,\"light\":%s,\"flick\":%s,\"night\":%s,\"faces\":%s,\"styles\":%s}",
+             "\"goal\":%d,\"face\":%d,\"accent\":%d,\"compL\":%d,\"compR\":%d,\"grid\":%s,\"light\":%s,\"flick\":%s,\"night\":%s,"
+             "\"faces\":%s,\"styles\":%s,\"tiles\":%s}",
              CFG.brightness, CFG.dnd ? "true" : "false", CFG.clock_24h ? "true" : "false", CFG.raise_to_wake ? "true" : "false",
              CFG.sound ? "true" : "false", CFG.aod_mode, CFG.timeout_s, CFG.step_goal, CFG.face, CFG.accent, CFG.comp_left,
              CFG.comp_right, CFG.grid_launcher ? "true" : "false", CFG.theme_light ? "true" : "false",
-             CFG.wrist_flick ? "true" : "false", CFG.nightstand ? "true" : "false", faces, styles);
+             CFG.wrist_flick ? "true" : "false", CFG.nightstand ? "true" : "false", faces, styles, tiles_s);
     if (strcmp(line, cfg_sent) == 0) return; /* some other setting changed */
     strlcpy(cfg_sent, line, sizeof(cfg_sent));
     gb_send(line);
@@ -345,6 +359,7 @@ static void on_event(evt_t e, void *data, void *user)
 
 static void hooks_send(void);
 static void cfaces_send(void);
+static void radio_send(void);
 
 /* The app has just been answered: tell it where things stand. */
 static void start(void *arg)
@@ -361,12 +376,14 @@ static void start(void *arg)
     svc_notes_sync();
     hooks_send();
     cfaces_send();
+    radio_send();
 }
 
+#define CFG_ARR_MAX 16
 typedef struct {
     char key[12];
     int value;
-    uint8_t arr[FACE_COUNT];
+    uint8_t arr[CFG_ARR_MAX];
     int arr_len;
 } cfg_msg_t;
 
@@ -419,6 +436,22 @@ static void cfg_apply(void *arg)
         }
     } else if (strcmp(k, "styles") == 0) {
         for (int i = 0; i < m->arr_len && i < FACE_COUNT; i++) CFG.face_style[i] = (uint8_t)within(m->arr[i], 0, 2);
+    } else if (strcmp(k, "tiles") == 0) {
+        uint16_t seen = 0;
+        uint8_t packed[TILE_SLOTS] = {0};
+        int count = 0;
+        for (int i = 0; i < m->arr_len && count < TILE_SLOTS; i++) {
+            uint8_t t = m->arr[i];
+            if (t > TILE_NONE && t < TILE_KINDS && !(seen & (1u << t))) {
+                seen |= (uint16_t)(1u << t);
+                packed[count++] = t;
+            }
+        }
+        if (memcmp(CFG.tiles, packed, sizeof(CFG.tiles)) != 0) {
+            memcpy(CFG.tiles, packed, sizeof(CFG.tiles));
+        } else {
+            known = false;
+        }
     } else known = false;
     free(m);
     /* The phone already shows what it asked for, so it is always told what
@@ -444,8 +477,9 @@ static void cfg_message(cJSON *msg)
             strlcpy(m->key, v->string, sizeof(m->key));
             cJSON *item;
             cJSON_ArrayForEach(item, v) {
-                if (m->arr_len < FACE_COUNT && cJSON_IsNumber(item) && item->valueint >= 0 && item->valueint <= 255) {
-                    m->arr[m->arr_len++] = (uint8_t)item->valueint;
+                if (m->arr_len < CFG_ARR_MAX && cJSON_IsNumber(item) && isfinite(item->valuedouble) &&
+                    item->valuedouble >= 0.0 && item->valuedouble <= 255.0) {
+                    m->arr[m->arr_len++] = (uint8_t)lround(item->valuedouble);
                 }
             }
             if (!ui_post(cfg_apply, m)) free(m);
@@ -467,11 +501,18 @@ void more_hello(void)
     ui_post(start, NULL);
 }
 
+static radio_station_t radio_stage[RADIO_MAX];
+static int radio_stage_tot;
+static uint16_t radio_stage_mask;
+
 void more_gone(void)
 {
     S.phone.known = false;
     cfg_sent[0] = 0;
     act_due = false;
+    radio_stage_tot = 0;
+    radio_stage_mask = 0;
+    custom_faces_preview_end();
     bus_emit(EVT_LINK, NULL);
 }
 
@@ -871,30 +912,98 @@ static void hooks_send(void)
     }
 }
 
+static void cface_json_fill(cJSON *it, const custom_face_t *f)
+{
+    char bg[10];
+    snprintf(bg, sizeof(bg), "#%06X", (unsigned)(f->bg_hex & 0xFFFFFFu));
+    cJSON_AddStringToObject(it, "n", f->name);
+    cJSON_AddNumberToObject(it, "s", f->style);
+    cJSON_AddNumberToObject(it, "a", f->accent);
+    if (f->accent_hex & 0x01000000u) {
+        char ah[10];
+        snprintf(ah, sizeof(ah), "#%06X", (unsigned)(f->accent_hex & 0xFFFFFFu));
+        cJSON_AddStringToObject(it, "ah", ah);
+    }
+    cJSON_AddNumberToObject(it, "p", f->photo_idx);
+    cJSON_AddBoolToObject(it, "d", f->show_date != 0);
+    cJSON_AddBoolToObject(it, "c", f->show_comps != 0);
+    cJSON_AddStringToObject(it, "b", bg);
+    cJSON_AddNumberToObject(it, "fx", f->fx);
+    cJSON_AddBoolToObject(it, "sec", f->show_sec != 0);
+    cJSON_AddNumberToObject(it, "rb", f->rim_bind);
+    if (f->rim_text[0]) cJSON_AddStringToObject(it, "rt", f->rim_text);
+    cJSON_AddNumberToObject(it, "cx", f->clock_x);
+    cJSON_AddNumberToObject(it, "cy", f->clock_y);
+    cJSON_AddNumberToObject(it, "dx", f->date_x);
+    cJSON_AddNumberToObject(it, "dy", f->date_y);
+    cJSON_AddNumberToObject(it, "ky", f->comp_y);
+    cJSON_AddNumberToObject(it, "sc", f->clock_scale ? f->clock_scale : 100);
+}
+
+static bool parse_hex6(const char *s, uint32_t *out)
+{
+    if (!s || s[0] != '#' || strlen(s) != 7) return false;
+    for (int i = 1; i < 7; i++) {
+        char c = s[i];
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (!ok) return false;
+    }
+    *out = (uint32_t)strtoul(s + 1, NULL, 16) & 0xFFFFFFu;
+    return true;
+}
+
+static int num_within(cJSON *o, const char *key, int def, int lo, int hi)
+{
+    double v = json_num(o, key, (double)def);
+    if (!isfinite(v)) return def;
+    if (v < (double)lo) return lo;
+    if (v > (double)hi) return hi;
+    return (int)lround(v);
+}
+
+static void cface_json_parse(cJSON *it, custom_face_t *f)
+{
+    memset(f, 0, sizeof(*f));
+    const char *nm = json_str(it, "n");
+    if (!nm[0]) nm = json_str(it, "name");
+    text_copy(f->name, sizeof(f->name), nm[0] ? nm : "Custom");
+    f->style = (uint8_t)num_within(it, "s", 0, 0, CF_STYLE_COUNT - 1);
+    f->accent = (uint8_t)num_within(it, "a", 0, 0, ACCENT_COUNT - 1);
+    uint32_t parsed = 0;
+    if (parse_hex6(json_str(it, "ah"), &parsed)) f->accent_hex = 0x01000000u | parsed;
+    f->photo_idx = (uint8_t)num_within(it, "p", 0, 0, 60);
+    f->show_date = cJSON_IsTrue(cJSON_GetObjectItem(it, "d")) ? 1 : 0;
+    f->show_comps = cJSON_IsTrue(cJSON_GetObjectItem(it, "c")) ? 1 : 0;
+    if (parse_hex6(json_str(it, "b"), &parsed)) f->bg_hex = parsed;
+    f->fx = (uint8_t)num_within(it, "fx", 0, 0, CF_FX_COUNT - 1);
+    f->show_sec = cJSON_IsTrue(cJSON_GetObjectItem(it, "sec")) ? 1 : 0;
+    f->rim_bind = (uint8_t)num_within(it, "rb", 0, 0, CF_RIM_COUNT - 1);
+    text_copy(f->rim_text, sizeof(f->rim_text), json_str(it, "rt"));
+    f->clock_x = (int8_t)num_within(it, "cx", 0, -60, 60);
+    f->clock_y = (int8_t)num_within(it, "cy", 0, -70, 70);
+    f->date_x = (int8_t)num_within(it, "dx", 0, -60, 60);
+    f->date_y = (int8_t)num_within(it, "dy", 0, -80, 80);
+    f->comp_y = (int8_t)num_within(it, "ky", 0, -80, 45);
+    f->clock_scale = (uint8_t)num_within(it, "sc", 100, 70, 120);
+}
+
 static void cfaces_send(void)
 {
     if (!link_app() || !ble_encrypted()) return;
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "t", "cfaces");
-    cJSON *arr = cJSON_AddArrayToObject(root, "list");
-    for (int i = 0; i < CUSTOM_FACE_COUNT && i < CUSTOM_FACE_MAX; i++) {
-        cJSON *it = cJSON_CreateObject();
-        char bg[10];
-        snprintf(bg, sizeof(bg), "#%06X", (unsigned)(CUSTOM_FACES[i].bg_hex & 0xFFFFFFu));
-        cJSON_AddStringToObject(it, "n", CUSTOM_FACES[i].name);
-        cJSON_AddNumberToObject(it, "s", CUSTOM_FACES[i].style);
-        cJSON_AddNumberToObject(it, "a", CUSTOM_FACES[i].accent);
-        cJSON_AddNumberToObject(it, "p", CUSTOM_FACES[i].photo_idx);
-        cJSON_AddBoolToObject(it, "d", CUSTOM_FACES[i].show_date != 0);
-        cJSON_AddBoolToObject(it, "c", CUSTOM_FACES[i].show_comps != 0);
-        cJSON_AddStringToObject(it, "b", bg);
-        cJSON_AddItemToArray(arr, it);
-    }
-    char *line = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (line) {
-        gb_send(line);
-        free(line);
+    int n = CUSTOM_FACE_COUNT;
+    if (n > CUSTOM_FACE_MAX) n = CUSTOM_FACE_MAX;
+    for (int i = 0; i < n; i++) {
+        cJSON *root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "t", "cface");
+        cJSON_AddNumberToObject(root, "i", i);
+        cJSON_AddNumberToObject(root, "tot", n);
+        cface_json_fill(root, &CUSTOM_FACES[i]);
+        char *line = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        if (line) {
+            gb_send(line);
+            free(line);
+        }
     }
 }
 
@@ -938,8 +1047,10 @@ typedef struct {
 static void hooks_apply(void *arg)
 {
     hooks_msg_t *m = arg;
+    platform_data_lock();
     WEBHOOK_COUNT = m->count;
     memcpy(WEBHOOKS, m->items, sizeof(WEBHOOKS));
+    platform_data_unlock();
     free(m);
     webhooks_changed();
 }
@@ -972,8 +1083,11 @@ static void cfaces_apply(void *arg)
 {
     cfaces_msg_t *m = arg;
     if (m->count > 0) {
+        platform_data_lock();
         CUSTOM_FACE_COUNT = m->count;
         memcpy(CUSTOM_FACES, m->items, sizeof(CUSTOM_FACES));
+        platform_data_unlock();
+        custom_faces_preview_end();
         custom_faces_changed();
     }
     free(m);
@@ -988,18 +1102,289 @@ static void cfaces_message(cJSON *msg)
     cJSON *it;
     cJSON_ArrayForEach(it, arr) {
         if (m->count >= CUSTOM_FACE_MAX) break;
-        custom_face_t *f = &m->items[m->count++];
-        const char *nm = json_str(it, "n");
-        text_copy(f->name, sizeof(f->name), nm[0] ? nm : "Custom");
-        f->style = (uint8_t)within((int)json_num(it, "s", 0), 0, CF_STYLE_COUNT - 1);
-        f->accent = (uint8_t)within((int)json_num(it, "a", 0), 0, ACCENT_COUNT - 1);
-        f->photo_idx = (uint8_t)within((int)json_num(it, "p", 0), 0, 60);
-        f->show_date = cJSON_IsTrue(cJSON_GetObjectItem(it, "d")) ? 1 : 0;
-        f->show_comps = cJSON_IsTrue(cJSON_GetObjectItem(it, "c")) ? 1 : 0;
-        const char *bg = json_str(it, "b");
-        f->bg_hex = (bg[0] == '#') ? (uint32_t)strtoul(bg + 1, NULL, 16) & 0xFFFFFFu : 0u;
+        cface_json_parse(it, &m->items[m->count++]);
     }
     if (!ui_post(cfaces_apply, m)) free(m);
+}
+
+typedef struct {
+    int slot;
+    int total;
+    bool live;
+    bool cancel;
+    bool use;
+    bool persist;
+    custom_face_t face;
+} cface_one_msg_t;
+
+static void cface_one_apply(void *arg)
+{
+    cface_one_msg_t *m = arg;
+    if (m->cancel) {
+        custom_faces_preview_end();
+    } else if (m->slot >= 0 && m->slot < CUSTOM_FACE_MAX) {
+        if (m->live) {
+            custom_faces_preview(&m->face);
+        } else {
+            platform_data_lock();
+            CUSTOM_FACES[m->slot] = m->face;
+            int want = (m->total >= 1 && m->total <= CUSTOM_FACE_MAX) ? m->total : CUSTOM_FACE_COUNT;
+            if (want < m->slot + 1) want = m->slot + 1;
+            CUSTOM_FACE_COUNT = want;
+            platform_data_unlock();
+            custom_faces_preview_end();
+            if (m->use) {
+                CFG.face = FACE_CUSTOM;
+                CFG.custom_face = (uint8_t)m->slot;
+            }
+            if (m->persist) {
+                custom_faces_changed();
+                if (m->use) settings_changed();
+            } else if (m->use) {
+                CUSTOM_FACES_GEN++;
+                settings_changed();
+            }
+        }
+    }
+    free(m);
+}
+
+static void cface_message(cJSON *msg)
+{
+    bool cancel = cJSON_IsTrue(cJSON_GetObjectItem(msg, "cancel"));
+    int slot = num_within(msg, "i", -1, -1, CUSTOM_FACE_MAX - 1);
+    if (!cancel && (slot < 0 || slot >= CUSTOM_FACE_MAX)) return;
+    cface_one_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    m->cancel = cancel;
+    m->slot = slot;
+    m->total = num_within(msg, "tot", 0, 0, CUSTOM_FACE_MAX);
+    m->live = cJSON_IsTrue(cJSON_GetObjectItem(msg, "live"));
+    m->use = cJSON_IsTrue(cJSON_GetObjectItem(msg, "use"));
+    cJSON *save = cJSON_GetObjectItem(msg, "save");
+    m->persist = save ? cJSON_IsTrue(save) : !m->live;
+    if (!cancel) cface_json_parse(msg, &m->face);
+    if (!ui_post(cface_one_apply, m)) free(m);
+}
+
+typedef struct {
+    int slot;
+    int total;
+    weather_t w;
+} weather2_msg_t;
+
+static void weather2_apply(void *arg)
+{
+    weather2_msg_t *m = arg;
+    if (m->total == 0) {
+        S.weather_city_count = 0;
+        S.weather.valid = false;
+        for (int i = 0; i < WEATHER_CITIES_MAX; i++) S.weather_cities[i].valid = false;
+        bus_emit(EVT_WEATHER, NULL);
+        free(m);
+        return;
+    }
+    if (m->slot >= 0 && m->slot < WEATHER_CITIES_MAX) {
+        if (m->slot == 0) {
+            for (int i = 1; i < WEATHER_CITIES_MAX; i++) S.weather_cities[i].valid = false;
+        }
+        S.weather_cities[m->slot] = m->w;
+        int lim = (m->total >= 1 && m->total <= WEATHER_CITIES_MAX) ? m->total : WEATHER_CITIES_MAX;
+        for (int i = lim; i < WEATHER_CITIES_MAX; i++) S.weather_cities[i].valid = false;
+        int valid_n = 0;
+        while (valid_n < lim && S.weather_cities[valid_n].valid) valid_n++;
+        S.weather_city_count = valid_n;
+        if (m->slot == 0) S.weather = m->w;
+        bus_emit(EVT_WEATHER, NULL);
+    }
+    free(m);
+}
+
+static void weather2_message(cJSON *msg)
+{
+    int tot = num_within(msg, "tot", 1, 0, WEATHER_CITIES_MAX);
+    int slot = num_within(msg, "i", 0, -1, WEATHER_CITIES_MAX);
+    if (tot > 0 && (slot < 0 || slot >= WEATHER_CITIES_MAX)) return;
+    weather2_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    m->slot = slot;
+    m->total = tot;
+    if (tot == 0) {
+        if (!ui_post(weather2_apply, m)) free(m);
+        return;
+    }
+    m->w.valid = true;
+    const char *city = json_str(msg, "city");
+    text_copy(m->w.city, sizeof(m->w.city), city[0] ? city : "Current");
+    const char *txt = json_str(msg, "txt");
+    text_copy(m->w.text, sizeof(m->w.text), txt[0] ? txt : "Weather");
+    m->w.temp_c = num_within(msg, "temp", 0, -90, 90);
+    m->w.hi_c = num_within(msg, "hi", m->w.temp_c, -90, 90);
+    m->w.lo_c = num_within(msg, "lo", m->w.temp_c, -90, 90);
+    m->w.feels_c = num_within(msg, "fl", m->w.temp_c, -90, 90);
+    m->w.humidity = num_within(msg, "hum", -1, -1, 100);
+    m->w.wind_kmh = num_within(msg, "wnd", -1, -1, 300);
+    m->w.pressure_hpa = num_within(msg, "prs", 0, 0, 1200);
+    m->w.pressure_trend = (int8_t)num_within(msg, "tr", 0, -1, 1);
+    m->w.code = (uint8_t)num_within(msg, "code", 255, 0, 255);
+    m->w.hour_start = (uint8_t)num_within(msg, "h0", 0, 0, 23);
+    cJSON *ht = cJSON_GetObjectItem(msg, "ht");
+    cJSON *hp = cJSON_GetObjectItem(msg, "hp");
+    if (cJSON_IsArray(ht)) {
+        int n = cJSON_GetArraySize(ht);
+        if (n > WEATHER_HOURS) n = WEATHER_HOURS;
+        m->w.hour_count = (uint8_t)n;
+        for (int i = 0; i < n; i++) {
+            cJSON *tv = cJSON_GetArrayItem(ht, i);
+            double dv = cJSON_IsNumber(tv) ? tv->valuedouble : (double)m->w.temp_c;
+            if (!isfinite(dv)) dv = (double)m->w.temp_c;
+            if (dv < -90.0) dv = -90.0;
+            if (dv > 90.0) dv = 90.0;
+            m->w.hour_temp[i] = (int8_t)lround(dv);
+            cJSON *pv = cJSON_IsArray(hp) ? cJSON_GetArrayItem(hp, i) : NULL;
+            double dp = (pv && cJSON_IsNumber(pv)) ? pv->valuedouble : 0.0;
+            if (!isfinite(dp) || dp < 0.0) dp = 0.0;
+            if (dp > 100.0) dp = 100.0;
+            m->w.hour_pop[i] = (uint8_t)lround(dp);
+        }
+    }
+    if (!ui_post(weather2_apply, m)) free(m);
+}
+
+static bool radio_url_ok(const char *u)
+{
+    if (!u) return false;
+    if (strncasecmp(u, "http://", 7) != 0 && strncasecmp(u, "https://", 8) != 0) return false;
+    size_t n = strlen(u);
+    if (n < 10 || n >= sizeof(RADIO_STATIONS[0].url)) return false;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)u[i];
+        if (c <= 0x20 || c == 0x7F) return false;
+    }
+    return true;
+}
+
+static void radio_send(void)
+{
+    if (!link_app() || !ble_encrypted()) return;
+    radio_station_t snap[RADIO_MAX];
+    platform_data_lock();
+    int n = RADIO_COUNT;
+    if (n < 0) n = 0;
+    if (n > RADIO_MAX) n = RADIO_MAX;
+    if (n > 0) memcpy(snap, RADIO_STATIONS, sizeof(radio_station_t) * (size_t)n);
+    platform_data_unlock();
+
+    if (n == 0) {
+        gb_send("{\"t\":\"radio\",\"tot\":0}");
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        cJSON *root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "t", "radio");
+        cJSON_AddNumberToObject(root, "i", i);
+        cJSON_AddNumberToObject(root, "tot", n);
+        cJSON_AddStringToObject(root, "n", snap[i].name);
+        cJSON_AddStringToObject(root, "g", snap[i].genre);
+        cJSON_AddStringToObject(root, "u", snap[i].url);
+        char *line = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        if (line) {
+            gb_send(line);
+            free(line);
+        }
+    }
+}
+
+typedef struct {
+    int slot;
+    int total;
+    bool persist;
+    radio_station_t st;
+} radio_msg_t;
+
+static void radio_apply(void *arg)
+{
+    radio_msg_t *m = arg;
+    if (m->total == 0) {
+        radio_stage_tot = 0;
+        radio_stage_mask = 0;
+        if (S.radio.status == RADIO_PLAYING || S.radio.status == RADIO_CONNECTING) svc_radio_stop();
+        platform_data_lock();
+        RADIO_COUNT = 0;
+        memset(RADIO_STATIONS, 0, sizeof(RADIO_STATIONS));
+        platform_data_unlock();
+        S.radio.station_idx = -1;
+        S.radio.station[0] = 0;
+        S.radio.track[0] = 0;
+        S.radio.error[0] = 0;
+        if (S.radio.status == RADIO_ERROR) S.radio.status = RADIO_OFF;
+        radio_stations_changed();
+        free(m);
+        return;
+    }
+    if (m->total >= 1 && m->total <= RADIO_MAX && m->slot >= 0 && m->slot < m->total) {
+        if (m->slot == 0 || m->total != radio_stage_tot) {
+            radio_stage_tot = m->total;
+            radio_stage_mask = 0;
+        }
+        radio_stage[m->slot] = m->st;
+        radio_stage_mask |= (uint16_t)(1u << m->slot);
+        uint16_t want_mask = (uint16_t)((1u << m->total) - 1u);
+        if (m->persist && radio_stage_mask == want_mask) {
+            bool stop_active = false;
+            platform_data_lock();
+            if (S.radio.status == RADIO_PLAYING || S.radio.status == RADIO_CONNECTING) {
+                if (S.radio.station_idx < 0 || S.radio.station_idx >= m->total ||
+                    strcmp(RADIO_STATIONS[S.radio.station_idx].url, radio_stage[S.radio.station_idx].url) != 0) {
+                    stop_active = true;
+                }
+            }
+            RADIO_COUNT = m->total;
+            memset(RADIO_STATIONS, 0, sizeof(RADIO_STATIONS));
+            memcpy(RADIO_STATIONS, radio_stage, sizeof(radio_station_t) * (size_t)m->total);
+            platform_data_unlock();
+            radio_stage_tot = 0;
+            radio_stage_mask = 0;
+            if (stop_active) svc_radio_stop();
+            if (S.radio.station_idx >= RADIO_COUNT) {
+                S.radio.station_idx = -1;
+                S.radio.station[0] = 0;
+                S.radio.track[0] = 0;
+                S.radio.error[0] = 0;
+                if (S.radio.status == RADIO_ERROR) S.radio.status = RADIO_OFF;
+            }
+            radio_stations_changed();
+        }
+    }
+    free(m);
+}
+
+static void radio_message(cJSON *msg)
+{
+    int tot = num_within(msg, "tot", 0, 0, RADIO_MAX);
+    if (tot == 0) {
+        radio_msg_t *m = calloc(1, sizeof(*m));
+        if (!m) return;
+        m->total = 0;
+        m->persist = true;
+        if (!ui_post(radio_apply, m)) free(m);
+        return;
+    }
+    int slot = num_within(msg, "i", -1, -1, RADIO_MAX - 1);
+    const char *url = json_str(msg, "u");
+    if (slot < 0 || slot >= tot || !radio_url_ok(url)) return;
+    radio_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return;
+    m->slot = slot;
+    m->total = tot;
+    cJSON *save = cJSON_GetObjectItem(msg, "save");
+    m->persist = save ? cJSON_IsTrue(save) : (slot == tot - 1);
+    const char *name = json_str(msg, "n");
+    text_copy(m->st.name, sizeof(m->st.name), name[0] ? name : "Station");
+    text_copy(m->st.genre, sizeof(m->st.genre), json_str(msg, "g"));
+    strlcpy(m->st.url, url, sizeof(m->st.url));
+    if (!ui_post(radio_apply, m)) free(m);
 }
 
 /* --------------------------------------------------------------- dispatch */
@@ -1018,6 +1403,9 @@ bool more_handle(const char *type, cJSON *msg)
     else if (strcmp(type, "notes") == 0) notes_message(msg);
     else if (strcmp(type, "hooks") == 0) hooks_message(msg);
     else if (strcmp(type, "cfaces") == 0) cfaces_message(msg);
+    else if (strcmp(type, "cface") == 0) cface_message(msg);
+    else if (strcmp(type, "weather2") == 0) weather2_message(msg);
+    else if (strcmp(type, "radio") == 0) radio_message(msg);
     else return false;
     return true;
 }

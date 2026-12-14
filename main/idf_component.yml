@@ -7,3 +7,5 @@ dependencies:
   # Pinned to the LVGL release Waveshare validated on this board.
   lvgl/lvgl: "9.5.0"
   espressif/mdns: "^1.4.0"
+  # Hardware-optimized audio decoder (MP3 / AAC) for streaming Internet Radio.
+  espressif/esp_audio_codec: "^2.0.0"

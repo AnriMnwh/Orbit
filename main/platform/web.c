@@ -588,6 +588,51 @@ static esp_err_t h_macro_set(httpd_req_t *req)
     return send_ok(req);
 }
 
+static bool parse_hex_rgb(const char *s, uint32_t *out)
+{
+    if (!s || s[0] != '#' || strlen(s) != 7) return false;
+    for (int i = 1; i < 7; i++) {
+        char c = s[i];
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (!ok) return false;
+    }
+    *out = (uint32_t)strtoul(s + 1, NULL, 16) & 0xFFFFFFu;
+    return true;
+}
+
+static void utf8_copy_safe(char *dst, size_t size, const char *src)
+{
+    if (!dst || !size) return;
+    if (!src) { dst[0] = 0; return; }
+    size_t i = 0;
+    while (src[i]) {
+        unsigned char c = (unsigned char)src[i];
+        size_t cl = 1;
+        if ((c & 0xE0) == 0xC0) cl = 2;
+        else if ((c & 0xF0) == 0xE0) cl = 3;
+        else if ((c & 0xF8) == 0xF0) cl = 4;
+        if (i + cl >= size) break;
+        bool ok = true;
+        for (size_t k = 1; k < cl; k++) {
+            if (((unsigned char)src[i + k] & 0xC0) != 0x80) { ok = false; break; }
+        }
+        if (!ok) break;
+        memcpy(dst + i, src + i, cl);
+        i += cl;
+    }
+    dst[i] = 0;
+}
+
+void platform_data_lock(void)
+{
+    if (data_mux) xSemaphoreTake(data_mux, portMAX_DELAY);
+}
+
+void platform_data_unlock(void)
+{
+    if (data_mux) xSemaphoreGive(data_mux);
+}
+
 /* ----------------------------------------------------------- custom faces */
 
 static esp_err_t h_faces_get(httpd_req_t *req)
@@ -609,9 +654,24 @@ static esp_err_t h_faces_get(httpd_req_t *req)
         cJSON_AddStringToObject(o, "name", f->name);
         cJSON_AddNumberToObject(o, "style", f->style);
         cJSON_AddNumberToObject(o, "accent", f->accent);
+        if (f->accent_hex & 0x01000000u) {
+            char ahex[8];
+            snprintf(ahex, sizeof(ahex), "#%06x", (unsigned)(f->accent_hex & 0xFFFFFF));
+            cJSON_AddStringToObject(o, "accent_hex", ahex);
+        }
         cJSON_AddNumberToObject(o, "photo_idx", f->photo_idx);
         cJSON_AddBoolToObject(o, "show_date", f->show_date != 0);
         cJSON_AddBoolToObject(o, "show_comps", f->show_comps != 0);
+        cJSON_AddBoolToObject(o, "show_sec", f->show_sec != 0);
+        cJSON_AddNumberToObject(o, "fx", f->fx);
+        cJSON_AddNumberToObject(o, "rim_bind", f->rim_bind);
+        cJSON_AddStringToObject(o, "rim_text", f->rim_text);
+        cJSON_AddNumberToObject(o, "clock_x", f->clock_x);
+        cJSON_AddNumberToObject(o, "clock_y", f->clock_y);
+        cJSON_AddNumberToObject(o, "date_x", f->date_x);
+        cJSON_AddNumberToObject(o, "date_y", f->date_y);
+        cJSON_AddNumberToObject(o, "comp_y", f->comp_y);
+        cJSON_AddNumberToObject(o, "clock_scale", f->clock_scale ? f->clock_scale : 100);
         cJSON_AddStringToObject(o, "bg", hex);
         cJSON_AddItemToArray(list, o);
     }
@@ -637,7 +697,7 @@ static void faces_apply(void *arg)
 static esp_err_t h_faces_set(httpd_req_t *req)
 {
     if (!check_request(req)) return ESP_OK;
-    char *body = read_body(req, 3072, NULL);
+    char *body = read_body(req, 6144, NULL);
     cJSON *j = body ? cJSON_Parse(body) : NULL;
     free(body);
     if (!cJSON_IsArray(j) || cJSON_GetArraySize(j) < 1) {
@@ -656,16 +716,35 @@ static esp_err_t h_faces_set(httpd_req_t *req)
         cJSON *o = cJSON_GetArrayItem(j, i);
         const char *name = str_of(o, "name");
         const char *bg = str_of(o, "bg");
-        strlcpy(m->items[i].name, (name && name[0]) ? name : "Custom", sizeof(m->items[i].name));
+        const char *ahex = str_of(o, "accent_hex");
+        const char *rt = str_of(o, "rim_text");
+        utf8_copy_safe(m->items[i].name, sizeof(m->items[i].name), (name && name[0]) ? name : "Custom");
         int style = num_of(o, "style");
         int accent = num_of(o, "accent");
         int photo_idx = num_of(o, "photo_idx");
+        int fx = num_of(o, "fx");
+        int rb = num_of(o, "rim_bind");
+        int sc = cJSON_IsNumber(cJSON_GetObjectItem(o, "clock_scale")) ? num_of(o, "clock_scale") : 100;
         m->items[i].style = (uint8_t)(style >= 0 && style < CF_STYLE_COUNT ? style : 0);
         m->items[i].accent = (uint8_t)(accent >= 0 && accent < ACCENT_COUNT ? accent : 0);
         m->items[i].photo_idx = (uint8_t)(photo_idx >= 0 && photo_idx <= PHOTO_LIMIT ? photo_idx : 0);
         m->items[i].show_date = cJSON_IsTrue(cJSON_GetObjectItem(o, "show_date")) ? 1 : 0;
         m->items[i].show_comps = cJSON_IsTrue(cJSON_GetObjectItem(o, "show_comps")) ? 1 : 0;
-        if (bg && bg[0] == '#') m->items[i].bg_hex = (uint32_t)strtoul(bg + 1, NULL, 16) & 0xFFFFFF;
+        m->items[i].show_sec = cJSON_IsTrue(cJSON_GetObjectItem(o, "show_sec")) ? 1 : 0;
+        m->items[i].fx = (uint8_t)(fx >= 0 && fx < CF_FX_COUNT ? fx : 0);
+        m->items[i].rim_bind = (uint8_t)(rb >= 0 && rb < CF_RIM_COUNT ? rb : 0);
+        if (rt && rt[0]) utf8_copy_safe(m->items[i].rim_text, sizeof(m->items[i].rim_text), rt);
+        int cx = num_of(o, "clock_x"), cy = num_of(o, "clock_y");
+        int dx = num_of(o, "date_x"), dy = num_of(o, "date_y"), ky = num_of(o, "comp_y");
+        m->items[i].clock_x = (int8_t)(cx < -60 ? -60 : (cx > 60 ? 60 : cx));
+        m->items[i].clock_y = (int8_t)(cy < -70 ? -70 : (cy > 70 ? 70 : cy));
+        m->items[i].date_x = (int8_t)(dx < -60 ? -60 : (dx > 60 ? 60 : dx));
+        m->items[i].date_y = (int8_t)(dy < -80 ? -80 : (dy > 80 ? 80 : dy));
+        m->items[i].comp_y = (int8_t)(ky < -80 ? -80 : (ky > 45 ? 45 : ky));
+        m->items[i].clock_scale = (uint8_t)(sc < 70 ? 70 : (sc > 120 ? 120 : sc));
+        uint32_t parsed = 0;
+        if (parse_hex_rgb(bg, &parsed)) m->items[i].bg_hex = parsed;
+        if (parse_hex_rgb(ahex, &parsed)) m->items[i].accent_hex = 0x01000000u | parsed;
     }
     cJSON_Delete(j);
     if (!ui_post(faces_apply, m)) free(m);

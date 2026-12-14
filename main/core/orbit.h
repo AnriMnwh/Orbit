@@ -13,7 +13,7 @@
 
 #include "lvgl.h"
 
-#define ORBIT_VERSION "2.1.0"
+#define ORBIT_VERSION "2.2.0"
 #define SCR 466 /* round 466 x 466 panel */
 #define SCR_C (SCR / 2)
 #define ACCENT_COUNT 8
@@ -44,6 +44,7 @@ typedef enum {
     EVT_MEMOS,    /* voice memos state/list changed */
     EVT_WEBHOOK,  /* smart-home webhook finished */
     EVT_HALATION, /* Halation32 XIAO camera state/frame updated */
+    EVT_RADIO,    /* Internet Radio status, track, or station list changed */
 } evt_t;
 
 typedef void (*bus_cb_t)(evt_t e, void *data, void *user);
@@ -130,9 +131,22 @@ typedef struct {
     uint32_t stamp_ms;
 } gps_t;
 
+#define WEATHER_CITIES_MAX 3
+#define WEATHER_HOURS 12
 typedef struct {
     bool valid;
+    char city[24];
     int temp_c, hi_c, lo_c;
+    int feels_c;
+    int humidity;          /* 0..100 %, -1 unknown */
+    int wind_kmh;          /* >= 0, -1 unknown */
+    int pressure_hpa;      /* e.g. 1013, 0 unknown */
+    int8_t pressure_trend; /* -1 falling, 0 steady, +1 rising */
+    uint8_t code;          /* WMO weather code */
+    uint8_t hour_count;    /* 0..WEATHER_HOURS */
+    uint8_t hour_start;    /* 0..23 starting hour of hour_temp[0] */
+    int8_t hour_temp[WEATHER_HOURS];
+    uint8_t hour_pop[WEATHER_HOURS]; /* 0..100 precip probability */
     char text[24];
 } weather_t;
 
@@ -257,6 +271,16 @@ typedef struct {
     char error[80];
 } agent_t;
 
+#define RADIO_BANDS 16
+typedef enum { RADIO_OFF, RADIO_CONNECTING, RADIO_PLAYING, RADIO_ERROR } radio_status_t;
+typedef struct {
+    radio_status_t status;
+    int station_idx; /* -1 when none selected */
+    char station[24];
+    char track[64];
+    char error[44];
+} radio_t;
+
 /* One calendar entry, sent by the Orbit phone app. */
 #define AGENDA_MAX 64   /* how many upcoming entries the watch holds, and */
 #define AGENDA_DAYS 30  /* how far ahead they reach: the phone is told both */
@@ -285,6 +309,8 @@ typedef struct {
     call_t call;
     gps_t gps;
     weather_t weather;
+    weather_t weather_cities[WEATHER_CITIES_MAX];
+    int weather_city_count;
     cam_t cam;
     halation_t hal;
     agent_t agent;
@@ -345,6 +371,7 @@ typedef struct {
         bool ok;
         char msg[44];
     } webhook;
+    radio_t radio;
 } orbit_state_t;
 
 extern orbit_state_t S;
@@ -420,15 +447,40 @@ void macro_fire(int index);
 /* ----------------------------------------------------------- custom faces */
 
 #define CUSTOM_FACE_MAX 6
-enum { CF_STYLE_DIGITAL, CF_STYLE_COMPACT, CF_STYLE_ANALOG, CF_STYLE_MINIMAL, CF_STYLE_COUNT };
+enum {
+    CF_STYLE_DIGITAL = 0,
+    CF_STYLE_COMPACT,
+    CF_STYLE_ANALOG,
+    CF_STYLE_MINIMAL,
+    CF_STYLE_LCD,
+    CF_STYLE_NEON,
+    CF_STYLE_FLIP,
+    CF_STYLE_DOT,
+    CF_STYLE_COMET,
+    CF_STYLE_COUNT
+};
+enum { CF_FX_NONE = 0, CF_FX_STARS, CF_FX_METEORS, CF_FX_GRID, CF_FX_HALO, CF_FX_COUNT };
+enum { CF_RIM_NONE = 0, CF_RIM_DATE, CF_RIM_BATTERY, CF_RIM_STEPS, CF_RIM_WEATHER, CF_RIM_TEXT, CF_RIM_COUNT };
+
 typedef struct {
     char name[16];
-    uint8_t style;     /* CF_STYLE_* */
-    uint8_t accent;    /* index into accent palette */
-    uint8_t photo_idx; /* 0 = solid bg_hex, 1..N = 1-based photo index */
+    uint8_t style;       /* CF_STYLE_* */
+    uint8_t accent;      /* index into accent palette (used when accent_hex == 0) */
+    uint8_t photo_idx;   /* 0 = solid bg_hex, 1..N = 1-based photo index */
     uint8_t show_date;
     uint8_t show_comps;
-    uint32_t bg_hex;   /* solid background colour when photo_idx == 0 */
+    uint8_t fx;          /* CF_FX_* backdrop effect */
+    uint8_t show_sec;    /* 1 = show seconds / live second indicator */
+    uint8_t rim_bind;    /* CF_RIM_* top curved bezel text */
+    int8_t clock_x;      /* -60..60 px offset */
+    int8_t clock_y;      /* -70..70 px offset */
+    int8_t date_x;       /* -60..60 px offset */
+    int8_t date_y;       /* -80..80 px offset */
+    int8_t comp_y;       /* -80..45 px offset */
+    uint8_t clock_scale; /* 70..120 percent (0 = 100%) */
+    uint32_t bg_hex;     /* solid background colour when photo_idx == 0 */
+    uint32_t accent_hex; /* 0 = palette[accent], else 0x01RRGGBB custom hex */
+    char rim_text[24];   /* custom curved bezel label when rim_bind == CF_RIM_TEXT */
 } custom_face_t;
 
 extern custom_face_t CUSTOM_FACES[CUSTOM_FACE_MAX];
@@ -436,6 +488,10 @@ extern int CUSTOM_FACE_COUNT;
 extern uint32_t CUSTOM_FACES_GEN;
 void custom_faces_load(void);
 void custom_faces_changed(void);
+void custom_faces_preview(const custom_face_t *face);
+void custom_faces_preview_end(void);
+bool custom_face_is_previewing(void);
+const custom_face_t *custom_face_active(void);
 
 /* ----------------------------------------------------- checklists & hooks */
 
@@ -461,6 +517,18 @@ extern webhook_t WEBHOOKS[WEBHOOK_MAX];
 extern int WEBHOOK_COUNT;
 void webhooks_load(void);
 void webhooks_changed(void);
+
+#define RADIO_MAX 12
+typedef struct {
+    char name[24];
+    char genre[16];
+    char url[128];
+} radio_station_t;
+
+extern radio_station_t RADIO_STATIONS[RADIO_MAX];
+extern int RADIO_COUNT;
+void radio_stations_load(void);
+void radio_stations_changed(void);
 
 /* ------------------------------------------------------------------- misc */
 
