@@ -189,7 +189,7 @@ static void wz_tips(void)
     wz_frame("READY", "all set",
              "Swipe down for Action Center\n"
              "Swipe up or press Side for Start\n"
-             "Swipe left on Start for All Apps\n"
+             "Swipe left for All Apps\n"
              "Hold Side button for Assistant");
     wz_button("Done", true, -62, wizard_finish, NULL);
 }

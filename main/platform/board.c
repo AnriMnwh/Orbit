@@ -833,6 +833,7 @@ void app_main(void)
     ble_init();
     tiles_init();
     lumix_init();
+    halation_init();
     agent_init();
     /* Got this far, so this firmware works: keep it. A wireless update that
      * crashes before here is rolled back by the bootloader on the next reset. */

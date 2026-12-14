@@ -1,8 +1,8 @@
 /* Orbit WP8 / Windows 10 Mobile shell:
  *   (0, 0) Action Center (swipe down from Watch Face)
  *   (0, 1) Watch Face / Lock Screen (home center)
+ *   (1, 1) All Apps — alphabetical [a][b][c] list + jump grid (swipe left from Watch Face)
  *   (0, 2) Start Screen — multi-size Live Tile mosaic (swipe up / Side button)
- *   (1, 2) All Apps — alphabetical [a][b][c] list + jump grid (swipe left from Start)
  *
  * Apps open in a two-page horizontal swipe-to-dismiss pager above home_scr.
  */
@@ -727,6 +727,7 @@ void shell_button(int button, int press)
         overlay_close();
         if (last) shell_open(last);
     } else if (!was_resting) {
+        if (cur_app && !overlay && cur_app->side_btn && cur_app->side_btn()) return;
         if (cur_app || overlay) shell_home();
         else if (!at_face_tile()) shell_show_tile(HOME_FACE_COL, HOME_FACE_ROW);
         else shell_show_tile(HOME_START_COL, HOME_START_ROW);
@@ -1006,8 +1007,8 @@ static lv_obj_t *add_tile(int col, int row, lv_dir_t dir)
 /* Windows Phone 8 / 10 Mobile home map:
  *
  *   (0, 0) Action Center (toggles + sliders + notifications)
- *   (0, 1) Lock Screen / Watch Face
- *   (0, 2) Start Screen (Live Tiles)  <-->  (1, 2) All Apps ([a][b][c]) */
+ *   (0, 1) Lock Screen / Watch Face  <-->  (1, 1) All Apps ([a][b][c])
+ *   (0, 2) Start Screen (Live Tiles) */
 static void build_tiles(int target_col, int target_row)
 {
     built_theme = CFG.theme_light;
@@ -1024,9 +1025,9 @@ static void build_tiles(int target_col, int target_row)
     lv_obj_move_to_index(tiles, 0);
 
     action_center_create(add_tile(HOME_ACTION_COL, HOME_ACTION_ROW, LV_DIR_BOTTOM));
-    face_tile = add_tile(HOME_FACE_COL, HOME_FACE_ROW, LV_DIR_VER);
+    face_tile = add_tile(HOME_FACE_COL, HOME_FACE_ROW, LV_DIR_VER | LV_DIR_RIGHT);
     watchface_create(face_tile);
-    start_screen_create(add_tile(HOME_START_COL, HOME_START_ROW, LV_DIR_TOP | LV_DIR_RIGHT));
+    start_screen_create(add_tile(HOME_START_COL, HOME_START_ROW, LV_DIR_TOP));
     launcher_create(add_tile(HOME_APPS_COL, HOME_APPS_ROW, LV_DIR_LEFT));
 
     swipe_view = ui_box(home_scr, SCR, SCR);

@@ -301,8 +301,10 @@ static void scenarios(void)
     sim_swipe(233, 350, 233, 100, 260);
     shot("04b_start_scrolled");
 
-    /* Swipe left from Start -> All Apps alphabetical list + [a][b][c] jump grid */
-    shell_show_tile(HOME_APPS_COL, HOME_APPS_ROW);
+    /* Swipe left from Watch Face -> All Apps alphabetical list + [a][b][c] jump grid */
+    shell_home();
+    settle();
+    sim_swipe(380, 233, 80, 233, 220);
     settle();
     shot("05_all_apps");
     tap_text("a");

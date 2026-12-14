@@ -43,6 +43,7 @@ typedef enum {
     EVT_NOTES,    /* synced checklist changed */
     EVT_MEMOS,    /* voice memos state/list changed */
     EVT_WEBHOOK,  /* smart-home webhook finished */
+    EVT_HALATION, /* Halation32 XIAO camera state/frame updated */
 } evt_t;
 
 typedef void (*bus_cb_t)(evt_t e, void *data, void *user);
@@ -145,6 +146,108 @@ typedef struct {
     char note[48];
 } cam_t;
 
+/* Halation32 XIAO ESP32S3 Sense remote mirror (zero processing or storage on Orbit). */
+#define HAL_CAT_MAX   36
+#define HAL_ROLLS_MAX 24
+#define HAL_GAL_MAX   48
+
+typedef enum { HAL_OFF, HAL_CONNECTING, HAL_READY, HAL_ERROR } hal_status_t;
+
+typedef struct {
+    uint8_t  idx;
+    uint8_t  is_digital;
+    uint8_t  type;       /* 0=color_neg,1=cine,2=slide,3=bw,4=instant,5=digital */
+    uint8_t  default_lab;
+    uint8_t  default_aspect;
+    uint8_t  roll_len;
+    uint8_t  is_mono;
+    uint16_t iso;
+    uint32_t c1, c2, ct; /* Box-End livery colors */
+    char     name[24];
+    char     maker[20];
+} hal_cat_item_t;
+
+typedef struct {
+    char     id[16];
+    char     name[24];
+    uint8_t  look_idx;
+    uint8_t  shots;
+    uint8_t  length;
+    uint8_t  rewound;
+    uint8_t  developed;
+    uint8_t  lab;
+    uint32_t color;
+} hal_roll_item_t;
+
+typedef struct {
+    char day[16];
+    int  count;
+} hal_inst_day_t;
+
+typedef struct {
+    char name[20];
+    char full[80];
+    char thumb[80];
+} hal_gal_item_t;
+
+typedef struct {
+    hal_status_t status;
+    char note[56];
+    bool cam_ok;
+    bool sd_ok;
+    bool luts_ok;
+    uint32_t sd_free_mb;
+    char sensor[16];
+
+    /* Active film / digital camera state from XIAO */
+    int      look_idx;
+    bool     is_digital;
+    bool     is_mono;
+    uint8_t  look_type;
+    uint16_t look_iso;
+    uint32_t color, color2, color_text;
+    char     look_name[24];
+    char     look_maker[20];
+
+    bool has_roll;
+    char roll_id[16];
+    int  roll_shots;
+    int  roll_length;
+    bool roll_full_prompt; /* true right after the final frame of a roll is shot */
+
+    /* Live sensor settings */
+    int8_t  ev;       /* -2..+2 */
+    uint8_t wb;       /* 0..4 */
+    uint8_t aspect;   /* 0=3:2, 1=4:3, 2=1:1, 3=65:24 */
+    uint8_t rotation; /* 0..3 */
+    uint8_t fit;      /* 0=fill, 1=letterbox */
+    uint8_t dbord;    /* digital watermark border */
+    uint8_t ddate;    /* digital date stamp */
+
+    bool shutter_busy;
+    bool dev_active;
+    char dev_roll_id[16];
+    int  dev_done;
+    int  dev_total;
+
+    /* Dynamic catalog & remote SD lists (allocated in PSRAM, freed on unlink) */
+    hal_cat_item_t  *cat;
+    int              cat_count;
+    int              film_count;
+    hal_roll_item_t *rolls;
+    int              roll_count;
+    hal_inst_day_t  *inst_days;
+    int              inst_day_count;
+    hal_gal_item_t  *gallery;
+    int              gallery_count;
+    char             gallery_group[24];
+
+    uint32_t vf_seq;       /* increments on every live viewfinder frame */
+    uint32_t preview_seq;  /* increments when a remote gallery 466x466 preview arrives */
+    bool     preview_busy;
+    char     toast[48];    /* one-shot status toast from worker */
+} halation_t;
+
 typedef enum { AGENT_IDLE, AGENT_LISTENING, AGENT_THINKING, AGENT_SPEAKING, AGENT_ERROR } agent_status_t;
 typedef struct {
     agent_status_t status;
@@ -183,6 +286,7 @@ typedef struct {
     gps_t gps;
     weather_t weather;
     cam_t cam;
+    halation_t hal;
     agent_t agent;
     uint32_t steps;
     display_state_t display;

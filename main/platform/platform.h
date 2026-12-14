@@ -162,4 +162,5 @@ void tiles_init(void);
 int tiles_preload(double lat, double lon);
 void tiles_progress(int *done, int *total);
 void lumix_init(void);
+void halation_init(void);
 void agent_init(void);

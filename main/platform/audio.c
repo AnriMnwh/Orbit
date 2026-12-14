@@ -234,6 +234,52 @@ static void play_tones(const tone_t *t, int n)
     xSemaphoreGive(bus_lock);
 }
 
+static void play_shutter(bool film_advance)
+{
+    if (!bus_lock || recording) return;
+    xSemaphoreTake(bus_lock, portMAX_DELAY);
+    stop_flag = false;
+    if (bus_open(REC_RATE)) {
+        size_t total = (size_t)REC_RATE * (film_advance ? 210u : 75u) / 1000u;
+        uint32_t rng = 0x5A3C9E1Du;
+        for (size_t off = 0; off < total && !stop_flag; off += CHUNK) {
+            size_t chunk = total - off < CHUNK ? total - off : CHUNK;
+            for (size_t j = 0; j < chunk; j++) {
+                size_t i = off + j;
+                float t_ms = (float)i * 1000.0f / (float)REC_RATE;
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                float n = ((float)(int32_t)(rng & 0xFFFF) / 32768.0f) - 1.0f;
+                float s = 0.0f;
+                /* First curtain metallic click (0..18 ms) */
+                if (t_ms < 18.0f) {
+                    float env = expf(-t_ms * 0.35f);
+                    s += env * (0.55f * n + 0.45f * sinf(6.2831853f * 2400.0f * (float)i / REC_RATE));
+                }
+                /* Second curtain mechanical slap (38..62 ms) */
+                if (t_ms >= 38.0f && t_ms < 62.0f) {
+                    float dt = t_ms - 38.0f;
+                    float env = expf(-dt * 0.28f);
+                    s += env * (0.50f * n + 0.50f * sinf(6.2831853f * 1150.0f * (float)i / REC_RATE));
+                }
+                /* Mechanical film-advance ratchet whirr (80..205 ms) */
+                if (film_advance && t_ms >= 80.0f && t_ms < 205.0f) {
+                    float dt = t_ms - 80.0f;
+                    float env = (dt < 12.0f ? dt / 12.0f : 1.0f) * (dt > 105.0f ? (125.0f - dt) / 20.0f : 1.0f);
+                    float mod = 0.5f + 0.5f * sinf(6.2831853f * 58.0f * dt / 1000.0f);
+                    s += 0.22f * env * mod * (0.65f * n + 0.35f * sinf(6.2831853f * 420.0f * (float)i / REC_RATE));
+                }
+                int32_t v = (int32_t)(s * 14000.0f);
+                if (v > 32000) v = 32000;
+                if (v < -32000) v = -32000;
+                bus_stereo[2 * j] = bus_stereo[2 * j + 1] = (int16_t)v;
+            }
+            esp_codec_dev_write(spk, bus_stereo, (int)(chunk * 4));
+        }
+        bus_close();
+    }
+    xSemaphoreGive(bus_lock);
+}
+
 static void sound_task(void *arg)
 {
     LV_UNUSED(arg);
@@ -258,6 +304,8 @@ static void sound_task(void *arg)
         case SND_TICK: play_tones(tick, 1); break;
         case SND_TOCK: play_tones(tock, 1); break;
         case SND_CHIME: play_tones(chime, 2); break;
+        case SND_SHUTTER: play_shutter(false); break;
+        case SND_SHUTTER_FILM: play_shutter(true); break;
         }
     }
 }

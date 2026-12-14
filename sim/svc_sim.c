@@ -439,6 +439,64 @@ void svc_webhook_fire(int index)
     bus_emit(EVT_WEBHOOK, NULL);
 }
 
+/* --- Halation32 simulator stubs --- */
+void svc_halation_link(bool on)
+{
+    S.hal.status = on ? HAL_READY : HAL_OFF;
+    if (on) {
+        S.hal.cam_ok = true;
+        S.hal.sd_ok = true;
+        S.hal.luts_ok = true;
+        S.hal.sd_free_mb = 28400;
+        snprintf(S.hal.sensor, sizeof(S.hal.sensor), "OV2640");
+        snprintf(S.hal.look_name, sizeof(S.hal.look_name), "Portra 400");
+        snprintf(S.hal.look_maker, sizeof(S.hal.look_maker), "Kodak");
+        S.hal.look_iso = 400;
+        S.hal.color = 0xE8A33B;
+        S.hal.color_text = 0x1A0703;
+        S.hal.has_roll = true;
+        snprintf(S.hal.roll_id, sizeof(S.hal.roll_id), "R0001");
+        S.hal.roll_shots = 7;
+        S.hal.roll_length = 24;
+    }
+    bus_emit(EVT_HALATION, NULL);
+}
+void svc_halation_stream(bool on) { LV_UNUSED(on); }
+void svc_halation_shutter(void)
+{
+    if (S.hal.has_roll && S.hal.roll_shots < S.hal.roll_length) S.hal.roll_shots++;
+    bus_emit(EVT_HALATION, NULL);
+}
+void svc_halation_load(int look_idx, int roll_len)
+{
+    S.hal.look_idx = look_idx;
+    S.hal.roll_length = roll_len > 0 ? roll_len : 24;
+    S.hal.roll_shots = 0;
+    bus_emit(EVT_HALATION, NULL);
+}
+void svc_halation_set(const char *key, int val) { LV_UNUSED(key); LV_UNUSED(val); }
+void svc_halation_rewind(void) { S.hal.has_roll = false; bus_emit(EVT_HALATION, NULL); }
+void svc_halation_develop(const char *roll_id, int lab, int push, int border, int date_stamp,
+                          int light_leaks, int grain, int halation, int toning, int bw_grade)
+{
+    LV_UNUSED(roll_id); LV_UNUSED(lab); LV_UNUSED(push); LV_UNUSED(border); LV_UNUSED(date_stamp);
+    LV_UNUSED(light_leaks); LV_UNUSED(grain); LV_UNUSED(halation); LV_UNUSED(toning); LV_UNUSED(bw_grade);
+}
+void svc_halation_refresh_rolls(void) {}
+void svc_halation_open_group(const char *group) { LV_UNUSED(group); }
+void svc_halation_fetch_photo(const char *rel_path) { LV_UNUSED(rel_path); }
+void svc_halation_save_photo(const char *rel_path) { LV_UNUSED(rel_path); }
+const lv_image_dsc_t *svc_halation_frame(uint32_t *out_seq)
+{
+    if (out_seq) *out_seq = 0;
+    return NULL;
+}
+const lv_image_dsc_t *svc_halation_preview(uint32_t *out_seq)
+{
+    if (out_seq) *out_seq = 0;
+    return NULL;
+}
+
 /* --- sample data --- */
 
 void sim_services_init(void)

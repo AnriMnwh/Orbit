@@ -1,7 +1,7 @@
 /* Windows Phone 8 / 10 Mobile home panes:
  *   - Action Center (0, 0): status + 4-across expandable quick toggles + flat sliders + live notifications
  *   - Start Screen  (0, 2): multi-size WP8/W10M Live Tile mosaic + pinned small shortcuts
- *   - All Apps      (1, 2): alphabetical [a][b][c] list + 4x4 alphabet jump grid overlay
+ *   - All Apps      (1, 1): alphabetical [a][b][c] list + 4x4 alphabet jump grid overlay
  */
 #include <ctype.h>
 #include <stdio.h>

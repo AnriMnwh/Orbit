@@ -22,7 +22,7 @@ void svc_kv_save(const char *key, const void *buf, size_t len);
 /* --- display, sound, power --- */
 void svc_brightness(int percent);      /* 0 turns the panel dark */
 void svc_display_active(bool active);  /* hint for adaptive polling & light sleep */
-enum { SND_TAP, SND_NOTIFY, SND_ALARM, SND_OK, SND_ERROR, SND_TICK, SND_TOCK, SND_CHIME };
+enum { SND_TAP, SND_NOTIFY, SND_ALARM, SND_OK, SND_ERROR, SND_TICK, SND_TOCK, SND_CHIME, SND_SHUTTER, SND_SHUTTER_FILM };
 void svc_sound(int id);
 void svc_power_off(void);
 void svc_restart(void);
@@ -86,6 +86,23 @@ const lv_image_dsc_t *svc_tile(int z, int x, int y);
 typedef enum { CAMCMD_SHUTTER, CAMCMD_RECORD_TOGGLE, CAMCMD_FOCUS } cam_cmd_t;
 void svc_camera_link(bool on);
 void svc_camera(cam_cmd_t cmd);
+
+/* --- Halation32 XIAO ESP32S3 Sense viewfinder & picker (thin UI client) --- */
+void svc_halation_link(bool on);
+void svc_halation_stream(bool on);
+void svc_halation_shutter(void);
+void svc_halation_load(int look_idx, int roll_len);
+void svc_halation_set(const char *key, int val);
+void svc_halation_rewind(void);
+void svc_halation_develop(const char *roll_id, int lab, int push, int border,
+                          int date_stamp, int light_leaks, int grain, int halation,
+                          int toning, int bw_grade);
+void svc_halation_refresh_rolls(void);
+void svc_halation_open_group(const char *group);
+void svc_halation_fetch_photo(const char *rel_path);
+void svc_halation_save_photo(const char *rel_path); /* explicit user Save to Watch only */
+const lv_image_dsc_t *svc_halation_frame(uint32_t *out_seq);
+const lv_image_dsc_t *svc_halation_preview(uint32_t *out_seq);
 
 /* --- calendar: asks the Orbit phone app; the answer lands in S, then EVT_AGENDA.
  * Both return false when there is nobody to ask. --- */

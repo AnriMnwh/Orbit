@@ -20,7 +20,7 @@ Orbit 2.1 brings a unified **Zune &times; Windows Phone 8 / Windows 10 Mobile (M
 
 ## Highlights
 
-- **Windows Phone Metro navigation**: Swipe down from the Lock Screen / Watch Face for **Action Center** (quick toggles, brightness/volume sliders, and notifications), swipe up for the **Start Screen** (customizable Live Tiles), swipe left from Start for **All Apps** (A–Z jump-grid list or 3-column Metro tile grid), and drag right inside any app to dismiss.
+- **Windows Phone Metro navigation**: Swipe down from the Lock Screen / Watch Face for **Action Center** (quick toggles, brightness/volume sliders, and notifications), swipe up for the **Start Screen** (customizable Live Tiles), swipe left from the Watch Face for **All Apps** (A–Z jump-grid list or 3-column Metro tile grid), and drag right inside any app to dismiss.
 - **Dark & Light Themes + 8 Metro Accents**: Pure black (`#000000`) and pure white (`#FFFFFF`) themes across watch, web setup page, and companion app, with Magenta, Orange, Cyan, Lime, Cobalt, Crimson, Teal, and Amber accents (Always-on Display stays pure black to protect the OLED).
 - **Always-on Display (AoD) & Nightstand Clock**: Dims whichever watch face you're using (or cycles your photos) with ±10 px minute-by-minute OLED burn-in shifting, or automatically switches to a dim green oversized **Nightstand Bedside Clock** with a full-bezel charging arc when plugged into USB power.
 - **6 Watch Faces + Custom Face Builder**: *Digital* (Lock / Stacked / Pure), *Analog* (Classic / Minimal / Sport), *Modular* (Agenda / Weather / Pet), *Photo* (Bottom / Top / Compact), *Minimal* (Zune typographic dial), and *Custom* (build up to 6 custom faces directly from the Android app over BLE or over Wi-Fi at `http://orbit.local`).
@@ -40,7 +40,7 @@ Orbit 2.1 brings a unified **Zune &times; Windows Phone 8 / Windows 10 Mobile (M
 | --- | --- |
 | Swipe down from watch face | Action Center (quick toggles, brightness, volume, notifications) |
 | Swipe up from watch face | Start Screen (customizable Live Tiles; long-press a tile to edit) |
-| Swipe left from Start Screen | All Apps (A–Z list with letter jump grid, or 3-column tile grid) |
+| Swipe left from watch face | All Apps (A–Z list with letter jump grid, or 3-column tile grid) |
 | Press side (BOOT) button | Open Start Screen (or return to watch face from Start/apps) |
 | Double-press side button | Switch to previous app |
 | Hold side button | Voice assistant (starts listening immediately) |

@@ -128,8 +128,9 @@ typedef struct app {
     const lv_image_dsc_t *icon;
     uint32_t color;
     void (*create)(lv_obj_t *screen);
-    bool (*back)(void);  /* optional: return true if the app handled Back itself */
-    bool keep_awake;     /* display must not rest while this app is open */
+    bool (*back)(void);     /* optional: return true if the app handled Back itself */
+    bool (*side_btn)(void); /* optional: return true if the app handled Side button short press */
+    bool keep_awake;        /* display must not rest while this app is open */
     bool own_gestures;   /* app uses swipes itself, so swipe-right does not go back */
     bool no_clock;       /* app uses the top edge itself, so no top clock there */
 } app_t;
@@ -144,8 +145,8 @@ enum { PRESS_SHORT, PRESS_LONG, PRESS_DOUBLE };
 /* Home tileview coordinates for WP8/10 Mobile navigation:
  *   (0, 0) Action Center (swipe down from Watch Face)
  *   (0, 1) Watch Face / Lock Screen (home center)
- *   (0, 2) Start Screen (Live Tile mosaic — swipe up or press Side button)
- *   (1, 2) All Apps (alphabetical [a][b][c] list — swipe left from Start) */
+ *   (1, 1) All Apps (alphabetical [a][b][c] list — swipe left from Watch Face)
+ *   (0, 2) Start Screen (Live Tile mosaic — swipe up or press Side button) */
 #define HOME_ACTION_COL 0
 #define HOME_ACTION_ROW 0
 #define HOME_FACE_COL 0
@@ -153,7 +154,7 @@ enum { PRESS_SHORT, PRESS_LONG, PRESS_DOUBLE };
 #define HOME_START_COL 0
 #define HOME_START_ROW 2
 #define HOME_APPS_COL 1
-#define HOME_APPS_ROW 2
+#define HOME_APPS_ROW 1
 
 void shell_init(void);
 void shell_open(const app_t *app);
